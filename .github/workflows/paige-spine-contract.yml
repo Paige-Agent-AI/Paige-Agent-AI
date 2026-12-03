@@ -27,6 +27,8 @@ on:
       - "supabase/tests/paige_durable_work_envelope.sql"
       - "supabase/tests/cloud_source_admission_rail_native.sql"
       - "scripts/proof/rail-managed-split-identity-native.sql"
+      - "scripts/proof/rail-split-restore-stage.sql"
+      - "scripts/proof/rail-split-acl-check.sql"
       - "supabase/tests/e09_cura_preparation_readback.sql"
       - "scripts/proof/e09-cura-preparation-concurrency.mjs"
       - "scripts/proof/e09-cura-preparation-concurrency.test.mjs"
@@ -255,7 +257,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/proof/rail-cloud-source-first.py --postgres-bin /usr/lib/postgresql/16/bin \
-            --proof-sql scripts/proof/rail-managed-split-identity-native.sql
+            --proof-sql scripts/proof/rail-managed-split-identity-native.sql --split-restore
           echo "PASS: split Rail SQL writer/readback authority, reciprocal and conflict denials."
 
   work-source-first:

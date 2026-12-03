@@ -148,9 +148,111 @@ def run_proof(args):
                 raise RuntimeError("The original receipt changed across backup and restore")
             print(f"PASS: PostgreSQL {server}, {statements} source statements from {files} migrations")
             print("PASS: original writer and receipt ID, scope and revocation denial, replay and conflict, backup and restore")
+            if args.split_restore:
+                prove_split_restore(run, query, connection, sql, port, work)
         finally:
             if (data / "postmaster.pid").is_file():
                 run("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", 25, "stop")
+
+
+def prove_split_restore(run, query, connection, sql, port, work):
+    here = Path(__file__).resolve().parent
+    stage = here / "rail-split-restore-stage.sql"
+    catalog = here / "rail-split-acl-check.sql"
+    source = "original_rail"
+    restored = "restored_split_rail"
+    writer = "paige_rail_runtime"
+    reader = "paige_rail_readback"
+    tenant = "10000000-0000-4000-8000-000000000001"
+    actor = "10000000-0000-4000-8000-000000000003"
+    prior_actor = "10000000-0000-4000-8000-000000000002"
+    operation = "10000000-0000-4000-8000-000000000061"
+    unrelated = "10000000-0000-4000-8000-000000000013"
+    mixed = "10000000-0000-4000-8000-000000000014"
+
+    def query_as(database, login, statement):
+        return run(
+            "psql", "-h", "127.0.0.1", "-p", port, "-U", login, "-w",
+            "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
+            "-d", database, "-c", statement,
+        )
+
+    def expect_denial(database, login, statement):
+        try:
+            query_as(database, login, statement)
+        except subprocess.CalledProcessError as error:
+            if re.search(r"\b42501\b", error.stderr or ""):
+                return
+            raise
+        raise RuntimeError(f"{login} crossed its restored database access boundary")
+
+    def read(target_tenant, target_actor, target_operation):
+        return (f"SELECT public.read_cloud_source_admission_rail_v1("
+                f"'{target_tenant}', '{target_actor}', '{target_operation}')")
+
+    def write(target_actor, target_operation, outcome="capability_succeeded"):
+        return (f"SELECT public.record_cloud_source_admission_rail_v1("
+                f"'{tenant}', '{target_actor}', '{target_operation}', '{outcome}', repeat('d', 64))")
+
+    def verify_split(database):
+        run("psql", *sql, "-d", database, "-f", catalog)
+        for login in (writer, reader):
+            if query_as(database, login, "SELECT session_user || ':' || current_user") != f"{login}:{login}":
+                raise RuntimeError("Rail proof did not establish a separate SQL session for each login")
+
+        expected = read(tenant, actor, operation)
+        replay = write(actor, operation)
+        receipt = json.loads(query_as(database, reader, expected))
+        if (
+            receipt.get("state") != "recorded"
+            or not receipt.get("receipt", {}).get("id")
+            or json.loads(query_as(database, writer, replay)) != receipt
+        ):
+            raise RuntimeError("Rail writer replay and independent readback differ")
+
+        expect_denial(database, writer, expected)
+        expect_denial(database, reader, replay)
+        for login in (writer, reader):
+            expect_denial(database, login, "SELECT id FROM public.paige_workspace_events LIMIT 1")
+
+        for collision in (unrelated, mixed):
+            if (
+                json.loads(query_as(database, reader, read(tenant, prior_actor, collision))) != {"state": "conflict"}
+                or json.loads(query_as(database, writer, write(prior_actor, collision, "capability_outcome_unknown"))) != {"state": "conflict"}
+            ):
+                raise RuntimeError("Split privileges hid an existing operation collision")
+
+        foreign = read(
+            "10000000-0000-4000-8000-000000000005",
+            "10000000-0000-4000-8000-000000000006",
+            operation,
+        )
+        if json.loads(query_as(database, reader, foreign)) != {"state": "not_found"}:
+            raise RuntimeError("Split reader disclosed a foreign tenant receipt")
+        if query(database, f"SELECT count(*) FROM public.paige_workspace_events WHERE source_id = '{operation}'") != "1":
+            raise RuntimeError("Split writer replay changed the original append-only ledger count")
+        return receipt
+
+    run("psql", *sql, "-v", "rail_proof_stage=1", "-d", source, "-f", stage)
+    before = verify_split(source)
+    archive = work / "rail-split.dump"
+    run("pg_dump", *connection, "-Fc", "-f", archive, "--dbname=original_rail")
+    query("postgres", "CREATE DATABASE restored_split_rail")
+    run("pg_restore", *connection, "--exit-on-error", "-d", restored, archive)
+    if before != verify_split(restored):
+        raise RuntimeError("The authenticated Rail receipt changed across the split backup and restore")
+
+    query(restored, f"UPDATE public.tenant_members SET status = 'revoked' WHERE tenant_id = '{tenant}' AND user_id = '{actor}'")
+    fresh = "10000000-0000-4000-8000-000000000062"
+    if (
+        json.loads(query_as(restored, reader, read(tenant, actor, operation))) != {"state": "denied"}
+        or json.loads(query_as(restored, writer, write(actor, fresh))) != {"state": "denied"}
+        or query(restored, f"SELECT count(*) FROM public.paige_workspace_events WHERE source_id = '{fresh}'") != "0"
+    ):
+        raise RuntimeError("Restored Rail SQL identities accepted revoked scope")
+
+    print("PASS: preprovisioned split PostgreSQL logins verified the exact receipt and database ACLs after restore")
+    print("PASS: reciprocal and ledger denial, collision, tenant scope and revocation after restore")
 
 
 if __name__ == "__main__":
@@ -161,6 +263,8 @@ if __name__ == "__main__":
                         default=Path("supabase/migrations/20271203000000_cloud_source_admission_rail.sql"))
     parser.add_argument("--manifest", type=Path, default=Path("scripts/proof/rail-cloud-source-first.sources"))
     parser.add_argument("--proof-sql", type=Path, default=Path("supabase/tests/cloud_source_admission_rail_native.sql"))
+    parser.add_argument("--split-restore", action="store_true",
+                        help="After the original proof, rehearse backup/restore of committed split ACLs")
     try:
         run_proof(parser.parse_args())
     except subprocess.CalledProcessError as error:

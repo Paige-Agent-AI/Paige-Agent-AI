@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback, type CSSProperties } from "react";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { PaigeCommandMark } from "@/components/brand/PaigeCommandMark";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -84,7 +84,7 @@ const Auth = () => {
   const [consentSms, setConsentSms] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
-  const authRecovery = soloAuthRecoveryFromUrl(searchParams.toString(), window.location.hash);
+  const authRecovery = soloAuthRecoveryFromUrl(searchParams.toString(), useLocation().hash);
 
   // Plan intent (task #66 reorder). When a prospect picks a plan on /pricing while
   // signed out, they arrive here as /auth?mode=signup&plan=<slug>&billing=<period>.

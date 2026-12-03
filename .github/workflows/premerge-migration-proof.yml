@@ -1,51 +1,13 @@
-# premerge-migration-proof — ADVISORY §32 pre-merge migration proof (task #222).
-#
-# Proves a PR's NEW migration file(s) apply cleanly on top of a fresh restore of
-# prod's CURRENT schema, inside a throwaway supabase/postgres container, then throws
-# the container away. It never touches prod except one READ-ONLY `supabase db dump`.
-# It is the PRE-merge twin of deploy-migrations.yml (the POST-merge actuator that
-# applies to prod on push to main and moves the `db-live` tag).
-#
-# ── POSTURE: ADVISORY / NON-REQUIRED (owner-ruled 2026-08-03) ────────────────────
-# This check reports pass/fail but MUST NOT be added to branch-protection required
-# checks yet. It does NOT gate merge. Rationale (§13/§32): the baseline-restore step
-# (Finding B — auth.users FKs, pg_cron/vector extensions) cannot be proven viable
-# headless, so making it blocking risks false-RED-ing legitimate migrations. Promote
-# to REQUIRED only after BOTH: (1) green across 3+ successive real migration PRs, and
-# (2) Finding B empirically resolved (restore succeeds against real prod schema). Until
-# then, migration PRs still carry the manual chunked BEGIN..ROLLBACK proof (Slice A
-# pattern); the owner has authorized merge under that manual proof.
-#
-# ── WHY A DUMP, NOT A REPLAY (#275) ──────────────────────────────────────────────
-# Full-history replay from empty is BROKEN: duplicate unguarded CREATE TABLE
-# public.profiles (20250908112334 + 20251009234919 -> 42P07) and a bare ALTER TABLE
-# realtime.messages ENABLE RLS (20260419181105 -> 42501). We restore a DUMP (the
-# already-resolved end-state) and apply ONLY the PR's new migration(s) on top, so none
-# of the #275 replay breakers are ever re-executed.
-#
-# ── FIDELITY (adversarial-hardened) ──────────────────────────────────────────────
-#  A) Apply PER-STATEMENT (no `psql -1`) to MATCH prod's `db push` (which auto-commits
-#     per statement). A file-level transaction would false-RED self-wrapping
-#     BEGIN;..COMMIT; files, top-level ALTER TYPE ADD VALUE, and CREATE INDEX
-#     CONCURRENTLY — all of which apply fine on prod.
-#  C) SKIP migrations already recorded on prod (schema_migrations Remote list) — a
-#     hand-applied migration is already in the dump; re-applying a non-idempotent file
-#     would false-RED while prod skips it.
-#  D) search_path parity — put `extensions` on the path like prod so unqualified
-#     extension-function calls resolve. (Role parity is imperfect — psql connects as
-#     superuser; a superuser may permit DDL a prod role would reject: an ADVISORY-phase
-#     false-GREEN risk, acceptable until promotion.)
-#
-# SECRETS (all already set for deploy-migrations.yml — zero new required):
-#   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD (read-only dump), SUPABASE_PROJECT_ID (optional).
-# Same-repo guard: fork PRs get no secrets — the job errors VISIBLY rather than silently
-# no-op'ing. (A least-privilege read-only dump role is a promotion-time follow-up.)
+# §32 advisory upgrade rehearsal against the exact source baseline.
+# This workflow remains non-required. The required database contract covers
+# clean schema replay, authorization, service behavior, and grant ordering.
 name: premerge-migration-proof
 
 on:
   pull_request:
     paths:
       - "supabase/migrations/**"
+      - ".github/workflows/premerge-migration-proof.yml"
 
 concurrency:
   group: premerge-migration-proof-${{ github.event.pull_request.number }}
@@ -53,199 +15,110 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write # to post the advisory outcome comment
+  pull-requests: write # post the existing advisory outcome comment
 
 jobs:
   prove:
-    runs-on: ubuntu-latest
-    services:
-      db:
-        # supabase/postgres ships the Supabase roles/schemas/extensions a plain
-        # `postgres` image lacks. Pin a concrete tag (NOT :latest) to prod's Postgres
-        # major so the baseline is reproducible; the tag below is illustrative — confirm
-        # against the Supabase dashboard before promoting to required.
-        image: supabase/postgres:15.8.1.020
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
-      # Ephemeral target — NOT prod. Everything applied lands here and is destroyed.
-      PGHOST: localhost
-      PGPORT: "5432"
-      PGUSER: postgres
-      PGPASSWORD: postgres
-      PGDATABASE: postgres
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: docker.io
+      QUALIFICATION_DATABASE: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
     steps:
-      # ── Same-repo guard: fork PRs have no credentials. Error visibly (not silent). ──
-      - name: Same-repo guard (fork PRs have no DB credentials)
-        run: |
-          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::The advisory §32 pre-merge proof cannot run on a fork PR (no DB credentials). This is a NON-BLOCKING advisory check — not a merge gate."
-            exit 1
-          fi
-
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # need base..head to diff the PR's new migrations
+          fetch-depth: 0
+          persist-credentials: false
 
-      # ── Finding-C input + change detection: MIRROR of migration-lint.yml diff. ──
-      - name: Collect changed migrations
+      - name: Identify source migration changes
         id: changed
         run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          # Added or Modified .sql only, sorted so timestamp prefix == apply order.
-          git diff --name-only --diff-filter=AM "$base" "$head" -- 'supabase/migrations/*.sql' \
-            | sort \
-            | tee changed_migrations.txt
-          echo "count=$(grep -c . changed_migrations.txt || true)" >> "$GITHUB_OUTPUT"
-
-      - name: No new migrations — skip cleanly
-        if: steps.changed.outputs.count == '0'
-        run: echo "No added/modified migration .sql in this PR — nothing to prove. Advisory PASS (no-op)."
-
-      - name: Install psql client
-        if: steps.changed.outputs.count != '0'
-        run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client
+          git diff --name-only --no-renames -z "$BASE_SHA" HEAD -- 'supabase/migrations/*.sql' > "$RUNNER_TEMP/changed-migrations"
+          if [[ -s "$RUNNER_TEMP/changed-migrations" ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No migration changes in this PR." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Setup Supabase CLI
-        if: steps.changed.outputs.count != '0'
+      - name: Set up local compatibility database tooling
+        if: steps.changed.outputs.present == 'true'
         uses: supabase/setup-cli@v1
         with:
-          # PINNED -- see deploy-migrations.yml. `latest` is a rate-limited network lookup
-          # that has already failed a run; 2.116.0 is what it resolved to at pin time.
-          version: 2.116.0
+          version: 2.109.1
 
-      # ── Baseline = READ-ONLY dump of prod's current schema (+ custom roles) and the
-      #    list of versions already recorded on prod (Finding C skip-set). ──
-      - name: Dump prod baseline (READ-ONLY on prod)
+      - name: Rebuild the candidate base from Git
         id: baseline
-        if: steps.changed.outputs.count != '0'
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        if: steps.changed.outputs.present == 'true'
         run: |
           set -euo pipefail
-          if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ] || [ -z "${SUPABASE_DB_PASSWORD:-}" ]; then
-            echo "::error::SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD are required for the read-only baseline dump."
-            exit 1
-          fi
-          ref="${SUPABASE_PROJECT_ID:-}"
-          if [ -z "$ref" ]; then
-            ref="$(sed -n 's/^project_id = "\(.*\)"/\1/p' supabase/config.toml | head -1)"
-          fi
-          if [ -z "$ref" ]; then echo "::error::could not resolve prod project ref"; exit 1; fi
-          echo "Linking prod project $ref (read-only usage: dump + migration list only)"
-          supabase link --project-ref "$ref"
-          # db dump is pg_dump under the hood -> READ-ONLY. No --data-only, so no rows
-          # (or PII) leave prod. --role-only excludes Supabase-managed roles by design,
-          # so it restores cleanly onto the image's stock roles.
-          supabase db dump --linked --role-only -f baseline_roles.sql
-          supabase db dump --linked -f baseline_schema.sql
-          # Finding C: versions already recorded on prod (the Remote column). A PR
-          # migration already hand-applied to prod must be SKIPPED, not re-applied.
-          supabase migration list --linked > migration_list.txt || true
-          awk -F'|' '{gsub(/[^0-9]/,"",$3); if (length($3)==14) print $3}' migration_list.txt \
-            | sort -u > recorded_versions.txt || true
-          echo "Prod has $(grep -c . recorded_versions.txt || echo 0) recorded migration versions."
+          base="$RUNNER_TEMP/migration-proof-base"
+          git worktree add --detach "$base" "$BASE_SHA"
+          cd "$base"
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+          psql "$QUALIFICATION_DATABASE" -XAt -v ON_ERROR_STOP=1 \
+            -c 'select version from supabase_migrations.schema_migrations' \
+            | LC_ALL=C sort > "$RUNNER_TEMP/baseline-versions"
+          test -s "$RUNNER_TEMP/baseline-versions"
 
-      # ── Restore the baseline into the ephemeral engine. Finding B lives here: if the
-      #    restore chokes it is a NON-BLOCKING restore-viability issue, not a real fail. ──
-      - name: Restore baseline into ephemeral DB
-        id: restore
-        if: steps.changed.outputs.count != '0'
-        run: |
-          set -uo pipefail
-          # Roles first; tolerate collisions with the image's stock roles.
-          psql -v ON_ERROR_STOP=0 -q -f baseline_roles.sql >/dev/null 2>&1 || true
-          # Schema must restore clean. If it does not, that is Finding B (restore
-          # viability) — report inconclusive and DO NOT fail the job (advisory).
-          if ! psql -v ON_ERROR_STOP=1 -q -f baseline_schema.sql; then
-            echo "::warning::Baseline schema restore FAILED (Finding B: restore-viability, e.g. auth.users / pg_cron / vector). Advisory check is INCONCLUSIVE — this is NOT a merge gate."
-            echo "restore_ok=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Finding D: search_path parity so unqualified extension calls resolve like prod.
-          psql -v ON_ERROR_STOP=1 -c 'ALTER DATABASE postgres SET search_path TO "$user", public, extensions;' >/dev/null
-          echo "restore_ok=true" >> "$GITHUB_OUTPUT"
-
-      # ── Apply the PR's new migrations the way prod does: PER-STATEMENT (Finding A),
-      #    skipping any version already recorded on prod (Finding C). ──
-      - name: Apply PR migrations (prod-parity per-statement)
+      - name: Apply and verify the candidate migrations
         id: apply
-        if: steps.changed.outputs.count != '0' && steps.restore.outputs.restore_ok == 'true'
+        if: steps.changed.outputs.present == 'true'
         run: |
-          set -uo pipefail
-          fail=0
-          failfile=""
-          failmsg=""
-          while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            ver="$(basename "$f" | grep -oE '^[0-9]{14}' || true)"
-            if [ -n "$ver" ] && grep -qx "$ver" recorded_versions.txt 2>/dev/null; then
-              echo "skip $f — version $ver already recorded on prod (Finding C)"
-              continue
+          set -euo pipefail
+          base="$RUNNER_TEMP/migration-proof-base"
+          expected="$RUNNER_TEMP/expected-versions"
+          : > "$expected"
+          while IFS= read -r -d '' migration; do
+            filename="${migration##*/}"
+            version="${filename%%_*}"
+            if [[ ! "$version" =~ ^[0-9]{14}$ ]]; then
+              echo "::error::A candidate migration has an invalid version."
+              exit 1
             fi
-            echo "applying $f (per-statement, prod parity)"
-            # NO -1: match prod db push per-statement autocommit (Finding A). ON_ERROR_STOP
-            # aborts at the first real error; --echo-errors prints the failing statement.
-            if ! psql -v ON_ERROR_STOP=1 --echo-errors -f "$f" 2> apply_err.txt; then
-              cat apply_err.txt
-              echo "::error file=$f::Migration failed to apply on the prod-schema baseline."
-              fail=1
-              failfile="$f"
-              failmsg="$(tail -3 apply_err.txt | tr '\n' ' ' | sed 's/"/'"'"'/g')"
-              break
+            if [[ ! -f "$migration" || -L "$migration" ]] || grep -Fxq -- "$version" "$RUNNER_TEMP/baseline-versions"; then
+              echo "::error::An applied migration was changed or removed. This advisory source upgrade cannot prove it as a new migration. Review clean replay and the explicit upgrade path."
+              exit 1
             fi
-          done < changed_migrations.txt
-          {
-            echo "fail=$fail"
-            echo "failfile=$failfile"
-            echo "failmsg=$failmsg"
-          } >> "$GITHUB_OUTPUT"
-          [ "$fail" = "0" ] || exit 1
+            install -m 0644 -- "$migration" "$base/$migration"
+            printf '%s\n' "$version" >> "$expected"
+          done < "$RUNNER_TEMP/changed-migrations"
+          LC_ALL=C sort -o "$expected" "$expected"
+          cd "$base"
+          supabase migration up --local --include-all
+          psql "$QUALIFICATION_DATABASE" -XAt -v ON_ERROR_STOP=1 \
+            -c 'select version from supabase_migrations.schema_migrations' \
+            | LC_ALL=C sort > "$RUNNER_TEMP/candidate-versions"
+          LC_ALL=C comm -13 "$RUNNER_TEMP/baseline-versions" "$RUNNER_TEMP/candidate-versions" > "$RUNNER_TEMP/applied-versions"
+          LC_ALL=C comm -23 "$RUNNER_TEMP/baseline-versions" "$RUNNER_TEMP/candidate-versions" > "$RUNNER_TEMP/missing-versions"
+          test ! -s "$RUNNER_TEMP/missing-versions"
+          diff -u "$expected" "$RUNNER_TEMP/applied-versions"
 
       - name: Prove Paige voice revocation and hard-cost boundary (rolled back)
-        if: steps.changed.outputs.count != '0' && steps.restore.outputs.restore_ok == 'true' && steps.apply.outputs.fail == '0' && hashFiles('scripts/sql/paige-voice-cost-proof.sql') != ''
-        run: psql -v ON_ERROR_STOP=1 -f scripts/sql/paige-voice-cost-proof.sql
+        id: voice
+        if: steps.changed.outputs.present == 'true' && hashFiles('scripts/sql/paige-voice-cost-proof.sql') != ''
+        run: psql "$QUALIFICATION_DATABASE" -X -v ON_ERROR_STOP=1 -f scripts/sql/paige-voice-cost-proof.sql
 
-      # ── §13 advisory outcome comment (always, when the PR carries migrations). ──
       - name: Post advisory outcome (§13)
-        if: always() && steps.changed.outputs.count != '0'
+        if: ${{ !cancelled() && steps.changed.outputs.present == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/github-script@v7
+        env:
+          BASELINE_OUTCOME: ${{ steps.baseline.outcome }}
+          MIGRATION_OUTCOME: ${{ steps.apply.outcome }}
+          VOICE_OUTCOME: ${{ steps.voice.outcome }}
         with:
           script: |
-            const restoreOk = '${{ steps.restore.outputs.restore_ok }}';
-            const applyFail = '${{ steps.apply.outputs.fail }}';
-            const failFile = `${{ steps.apply.outputs.failfile }}`;
-            const failMsg = `${{ steps.apply.outputs.failmsg }}`;
-            let body;
-            if (restoreOk !== 'true') {
-              body = [
-                '**§32 pre-merge proof: advisory INCONCLUSIVE** — the prod-schema baseline could not be restored into the ephemeral engine (Finding B: restore-viability, e.g. `auth.users` FKs / `pg_cron` / `vector`).',
-                '',
-                'This is a **NON-BLOCKING advisory check** — it did **not** evaluate your migration. Owner has authorized merge under the manual chunked `BEGIN..ROLLBACK` proof if the migration is verified that way. Do **not** treat this as a merge gate yet.',
-              ].join('\n');
-            } else if (applyFail === '0') {
-              body = '**§32 pre-merge proof: advisory PASS** — migration applied cleanly against prod schema baseline. Reviewer verification still recommended until this check is promoted to required.';
-            } else {
-              body = [
-                `**§32 pre-merge proof: advisory FAIL** — \`${failFile}\` did not apply on the prod-schema baseline. Error: \`${failMsg || 'see job log'}\`.`,
-                '',
-                'This is a **NON-BLOCKING advisory check**; owner has authorized merge under manual proof if the migration is verified via chunked `BEGIN..ROLLBACK`. Do **not** treat this as a merge gate yet.',
-              ].join('\n');
-            }
+            const baseline = process.env.BASELINE_OUTCOME;
+            const migration = process.env.MIGRATION_OUTCOME;
+            const voice = process.env.VOICE_OUTCOME;
+            const body = baseline !== 'success'
+              ? '**§32 advisory INCONCLUSIVE** — the exact Git base could not build locally. See the job log.'
+              : migration !== 'success' || voice === 'failure'
+                ? '**§32 advisory FAIL** — a candidate source upgrade or its voice guard failed. See the job log.'
+                : '**§32 advisory PASS** — the candidate migrations applied to the exact Git base and their versions were verified.';
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,

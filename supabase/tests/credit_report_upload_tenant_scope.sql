@@ -92,7 +92,7 @@ DO $$ BEGIN
   PERFORM set_config('cr.assignee_orphan', (SELECT count(*) FROM storage.objects WHERE bucket_id = 'credit-report-uploads' AND name LIKE '%/cr-orphan.pdf')::text, true);
 END $$;
 -- A staff member files the record, then the file.
-DO $
+DO $$
 DECLARE registration_id uuid;
 BEGIN
   INSERT INTO public.credit_report_uploads (user_id, uploaded_by, file_name, file_path)

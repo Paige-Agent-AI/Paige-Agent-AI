@@ -156,9 +156,8 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
           file_name: file.name,
           file_path: filePath,
           file_size: file.size,
-          analysis_status: 'pending',
         })
-        .select()
+        .select("id")
         .single();
 
       if (insertError) throw insertError;

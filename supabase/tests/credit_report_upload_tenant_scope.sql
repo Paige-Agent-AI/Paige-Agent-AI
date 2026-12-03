@@ -12,7 +12,7 @@
 -- ============================================================================
 BEGIN;
 
-SELECT plan(24);
+SELECT plan(26);
 
 -- Production's API-role grants are reproduced in the rebuilt database by the database-contract job
 -- (scripts/ci/reproduce-production-grants.mjs), so this proof exercises the policies as production
@@ -92,10 +92,16 @@ DO $$ BEGIN
   PERFORM set_config('cr.assignee_orphan', (SELECT count(*) FROM storage.objects WHERE bucket_id = 'credit-report-uploads' AND name LIKE '%/cr-orphan.pdf')::text, true);
 END $$;
 -- A staff member files the record, then the file.
-DO $$ BEGIN
+DO $
+DECLARE registration_id uuid;
+BEGIN
   INSERT INTO public.credit_report_uploads (user_id, uploaded_by, file_name, file_path)
   VALUES ('a5520000-0000-0000-0000-000000000e02', 'a5520000-0000-0000-0000-0000000005a1', 'u3.pdf',
-          'a5520000-0000-0000-0000-000000000e02/cr-u3.pdf');
+          'a5520000-0000-0000-0000-000000000e02/cr-u3.pdf')
+  RETURNING id INTO registration_id;
+  IF registration_id IS NULL THEN
+    RAISE EXCEPTION 'A successful registration must return its ID';
+  END IF;
   INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
   VALUES ('credit-report-uploads', 'a5520000-0000-0000-0000-000000000e02/cr-u3.pdf', 'a5520000-0000-0000-0000-0000000005a1', '{"size":1}');
   PERFORM set_config('cr.assignee_record_then_file', 'ok', true);
@@ -227,6 +233,22 @@ SELECT throws_like($q$
   VALUES ('a5520000-0000-0000-0000-000000000e03', 'a5520000-0000-0000-0000-0000000000a1',
           'a5520000-0000-0000-0000-00000000c1e2', 'c.pdf', 'a5520000-0000-0000-0000-000000000e03/cr-c.pdf')$q$,
   'UPLOAD_CLIENT_MISMATCH:%', 'a record naming a client record must be about that client');
+
+-- The registration caller has no authority over analysis result or state.
+SELECT is((SELECT analysis_status FROM public.credit_report_uploads
+  WHERE file_path LIKE '%/cr-u3.pdf'), 'pending',
+  'scoped registration enters the canonical pending state');
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-4000-8000-0000000005a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT throws_like($q$INSERT INTO public.credit_report_uploads
+  (user_id, uploaded_by, file_name, file_path, analysis_status)
+VALUES ('a5520000-0000-4000-8000-000000000e02', 'a5520000-0000-4000-8000-0000000005a1',
+        'bad-status.pdf', 'a5520000-0000-4000-8000-000000000e02/cr-state-test.pdf', 'completed')$q$,
+  'permission denied for table credit_report_uploads%',
+  'a browser cannot register a report as already analyzed');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '', true);
 
 -- 24. Removing a client record detaches its uploads and keeps their tenant.
 INSERT INTO public.credit_report_uploads (user_id, uploaded_by, client_id, file_name, file_path)

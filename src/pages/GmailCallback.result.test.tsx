@@ -27,7 +27,7 @@ async function mount(strict = false, path = START) {
     const location = useLocation(); observed.path = location.pathname + location.search;
     observed.navigate = useNavigate(); return null;
   }
-  const body = <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+  const body = <MemoryRouter initialEntries={[path]}>
     <GmailCallback/><Location/>
   </MemoryRouter>;
   await act(async () => item.root.render(strict ? <StrictMode>{body}</StrictMode> : body));

@@ -21,6 +21,9 @@ on:
       - "scripts/proof/exp05-zion-calendar-read-candidate.sql"
       - "supabase/tests/fixtures/exp05-zion-calendar-original-native.json"
       - "supabase/migrations/**"
+      - "scripts/proof/rail-cloud-source-first.py"
+      - "scripts/proof/rail-cloud-source-first.sources"
+      - "supabase/tests/cloud_source_admission_rail_native.sql"
       - "supabase/tests/e09_cura_preparation_readback.sql"
       - "scripts/proof/e09-cura-preparation-concurrency.mjs"
       - "scripts/proof/e09-cura-preparation-concurrency.test.mjs"
@@ -228,6 +231,25 @@ jobs:
       # repo-wide vitest in `verify`. A proof a workflow claims to gate and does not run is worse
       # than one it never claimed.
       - run: npx vitest run src/__tests__/paige-spine-registry.test.ts src/__tests__/paige-spine-sql-contract.test.ts src/__tests__/paige-spine-chat-binding.test.ts src/__tests__/paige-spine-mind-binding.test.ts src/__tests__/paige-spine-business-context-readiness.test.ts src/__tests__/paige-spine-team-authority.test.ts src/__tests__/paige-spine-business-mission.test.ts src/solo/paigeClientScope.test.ts
+
+  rail-source-first:
+    name: Original Rail source-first PostgreSQL proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16
+        run: |
+          if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-16
+          fi
+      - name: Replay the original Rail ledger and writer from Git source
+        run: python3 scripts/proof/rail-cloud-source-first.py --postgres-bin /usr/lib/postgresql/16/bin
 
   database-contract:
     runs-on: ubuntu-latest
@@ -1244,5 +1266,3 @@ jobs:
         run: |
           node scripts/ci/reproduce-production-grants.mjs --self-test
           scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/prod"
-
-

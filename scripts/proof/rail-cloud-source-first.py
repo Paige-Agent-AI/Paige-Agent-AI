@@ -86,10 +86,15 @@ def run_proof(args):
     env["PGOPTIONS"] = "-c statement_timeout=30000"
 
     def run(program, *argv):
-        return subprocess.run(
-            [str(bins / (program + suffix)), *map(str, argv)],
-            check=True, capture_output=True, encoding="utf-8", env=env, timeout=90
-        ).stdout.strip()
+        command = [str(bins / (program + suffix)), *map(str, argv)]
+        options = {"check": True, "encoding": "utf-8", "env": env, "timeout": 90}
+        # On Windows, a detached server can keep the pg_ctl capture pipes open.
+        # pg_ctl start writes server diagnostics to its explicit private log.
+        if os.name == "nt" and program == "pg_ctl":
+            subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, **options)
+            return ""
+        return subprocess.run(command, capture_output=True, **options).stdout.strip()
 
     with TemporaryDirectory(prefix="paige-rail-native-") as directory:
         work = Path(directory)
@@ -159,4 +164,4 @@ if __name__ == "__main__":
     try:
         run_proof(parser.parse_args())
     except subprocess.CalledProcessError as error:
-        raise SystemExit(error.stderr.strip() or f"PostgreSQL proof command exited {error.returncode}") from error
+        raise SystemExit((error.stderr or "").strip() or f"PostgreSQL proof command exited {error.returncode}") from error

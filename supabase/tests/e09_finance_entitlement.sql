@@ -26,7 +26,7 @@
 --      storage); a staff member's own upload (the Q5 path) is unchanged.
 --   8. A freshly created business is not entitled.
 BEGIN;
-SELECT plan(66);
+SELECT plan(68);
 
 -- ── Seed ────────────────────────────────────────────────────────────────────────────────────────
 -- Users: A-owner, B-owner (also owns B2), customer of A, customer of B, agency owner, platform owner.
@@ -272,6 +272,11 @@ INSERT INTO public.credit_alerts(client_id,alert_type,alert_severity,alert_title
   VALUES ('f1a00100-0000-4000-8000-0000000000a2','score_change','informational','Probe','Synthetic probe');
 SELECT is(pg_temp.oa($q$SELECT to_jsonb(count(*)) FROM public.credit_alerts WHERE client_id='f1a00100-0000-4000-8000-0000000000a2'$q$),
   '1'::jsonb, 'staff of a NON-entitled business still read the alert about their customer');
+SELECT is(pg_temp.ob($q$SELECT to_jsonb(count(*)) FROM public.credit_alerts WHERE client_id='f1a00100-0000-4000-8000-0000000000a2'$q$),
+  '0'::jsonb, 'entitlement does not expose another business credit alert');
+SELECT is(pg_temp.ob($q$WITH w AS (UPDATE public.credit_alerts SET alert_title='Unauthorized change'
+  WHERE client_id='f1a00100-0000-4000-8000-0000000000b2' RETURNING 1) SELECT to_jsonb(count(*)) FROM w$q$)->>'sqlstate',
+  '42501', 'entitled staff cannot rewrite an alert title through browser access');
 SELECT is(pg_temp.oa($q$WITH w AS (UPDATE public.credit_alerts SET is_read=true
   WHERE client_id='f1a00100-0000-4000-8000-0000000000a2' RETURNING 1) SELECT to_jsonb(count(*)) FROM w$q$),
   '0'::jsonb, '...but cannot update it');

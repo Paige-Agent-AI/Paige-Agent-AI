@@ -675,6 +675,7 @@ jobs:
       # Vibe Media Credit Ledger: append-only, closure math, anti-leakage release
       # gate, lazy mint, RLS, and the §59 service-role surface (2026-09-12).
       - run: supabase test db supabase/tests/media_credit_ledger.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Behavioural proof for the Solo Team invitation seam, against the schema `db reset` just
       # replayed from zero. It rides this job deliberately rather than standing up a second
       # Postgres: the expensive part is `supabase start` + `db reset`, and duplicating it to run
@@ -989,6 +990,7 @@ jobs:
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/business_mission_numeric_targets.sql
       - run: supabase test db supabase/tests/business_mission_target_attribution.sql
       - run: supabase test db supabase/tests/e2_read_receipt_labels.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_foundation.sql
       - run: supabase test db supabase/tests/social_foundation_rls.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}

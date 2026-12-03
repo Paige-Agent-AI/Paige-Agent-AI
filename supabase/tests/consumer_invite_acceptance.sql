@@ -512,14 +512,12 @@ BEGIN
  VALUES(_contact,CASE WHEN _options?'foreign' THEN _foreign ELSE _tenant END,_owner,'Test','Action client',CASE WHEN _options?'archived' THEN 'archived' ELSE 'active' END,_actor),
  (_survivor,CASE WHEN _options?'foreign' THEN _foreign ELSE _tenant END,_owner,'Test','Survivor','active',NULL);
  IF _options?'merged' THEN
-  -- Same privileged, rolled-back fixture setup as client_portal_self_projection;
-  -- restore the native guard before switching to the actual customer role.
+  -- Fixture owner prepares synthetic lineage with the exact service claims
+  -- required by the canonical guard. Customer RPCs still use the actual role.
   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
-  SET LOCAL ROLE service_role;
   PERFORM set_config('app.crm_merge_lineage_write','on',true);
   UPDATE public.clients SET merged_into_contact_id=_survivor,merged_at=now() WHERE id=_contact;
   PERFORM set_config('app.crm_merge_lineage_write','off',true);
-  RESET ROLE;
   PERFORM set_config('request.jwt.claims','{}',true);
  END IF;
  IF _options?'tenant_inactive' THEN UPDATE public.tenants SET status='suspended' WHERE id=_tenant;END IF;
@@ -665,10 +663,10 @@ BEGIN
   RESET ROLE;
   IF _options?'archived' THEN UPDATE public.clients SET status='archived' WHERE id=_contact; END IF;
   IF _options?'merged' THEN
-   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);SET LOCAL ROLE service_role;
+   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
    PERFORM set_config('app.crm_merge_lineage_write','on',true);
    UPDATE public.clients SET merged_into_contact_id=_survivor,merged_at=now() WHERE id=_contact;
-   PERFORM set_config('app.crm_merge_lineage_write','off',true);RESET ROLE;
+   PERFORM set_config('app.crm_merge_lineage_write','off',true);
    RETURN NEXT is((SELECT merged_into_contact_id FROM public.clients WHERE id=_contact),_survivor,_label||': merged fixture reaches the intended guard');
    PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',_actor,'role','authenticated')::text,true);
   END IF;

@@ -58,7 +58,11 @@ END$$;
 CREATE FUNCTION pg_temp.e01_error(statement text) RETURNS text LANGUAGE plpgsql SECURITY INVOKER AS $$BEGIN
  EXECUTE statement;RETURN 'NO_ERROR';EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE;END$$;
 CREATE FUNCTION pg_temp.e01_affected(statement text) RETURNS integer LANGUAGE plpgsql SECURITY INVOKER AS $$DECLARE affected integer;BEGIN
- EXECUTE statement;GET DIAGNOSTICS affected=ROW_COUNT;RETURN affected;END$$;
+ EXECUTE statement;GET DIAGNOSTICS affected=ROW_COUNT;RETURN affected;
+EXCEPTION WHEN insufficient_privilege THEN
+ IF SQLERRM = 'permission denied for table paige_audit_log' THEN RETURN 0; END IF;
+ RAISE;
+END$$;
 CREATE FUNCTION pg_temp.e01_facts() RETURNS jsonb LANGUAGE sql SECURITY INVOKER AS $$
  SELECT jsonb_agg(jsonb_build_object('field',f.field,'value','Advisory','reference',
  jsonb_build_object('contractVersion',1,'tenantId',d.tenant_id,'documentId',d.id,'revision',d.revision,

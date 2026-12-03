@@ -272,6 +272,7 @@ jobs:
       - name: Start the clean source database
         run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
       - name: Capture the local source migration ledger and grants
+        id: native_source_baseline
         run: |
           set -euo pipefail
           baseline="$RUNNER_TEMP/source-baseline"
@@ -289,12 +290,17 @@ jobs:
 
       # INT-339: actual stored Analytics and scoped evidence contracts on clean source.
       - name: Analytics privacy and evidence authorization (rolled back)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         run: |
           set -euo pipefail
+          failed=0
           for proof in analytics_storage_minimization analytics_referral_authorization analytics_evidence_authorization settings_analytics_metric_producers shared_metric_evidence marketing_metric_producer; do
-            psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f "supabase/tests/$proof.sql"
+            if ! psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f "supabase/tests/$proof.sql"; then
+              printf '::error::Native Analytics proof failed: %s\n' "$proof"
+              failed=1
+            fi
           done
+          exit "$failed"
 
       # INT-298 MBC 3a: campaign ↔ asset links through the real writer and read, on this rebuilt
       # database after the candidate apply (tenant, archive and member-visibility negatives).
@@ -578,6 +584,7 @@ jobs:
       # Third-party speech availability is platform-owned, distinct from the
       # caller's existing tenant membership/role and Paige thread entitlement.
       - run: supabase test db supabase/tests/paige_live_pilot_feature_guard.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/paige_live_runtime_claim.sql
       - run: supabase test db supabase/tests/paige_live_session_transition.sql
       # M0 (Deep Research, 2026-10-03): research tenant lineage — the matrix's database halves
@@ -585,7 +592,9 @@ jobs:
       # no-tenant-parameter RPCs, policy shapes). The engine-side lineage logic is pinned by
       # src/__tests__/deep-research-m0-contract.test.ts.
       - run: supabase test db supabase/tests/research_tenant_lineage.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/s5_owner_memory_backfill.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/int345_calling_readiness_mirror.sql
         if: ${{ !cancelled() }}
       # Governed CRM/Pipeline: tenant, authority, idempotency, destructive preview, readback, and Rail proof.
@@ -883,6 +892,7 @@ jobs:
       # The owner's real send through create_solo_team_invite, accepted through accept_solo_team_invite,
       # for Member and Admin across two businesses: no hand-written token.
       - run: supabase test db supabase/tests/solo_team_invite_accept_end_to_end.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_team_removal_authority.sql
       - run: supabase test db supabase/tests/solo_team_invite_lifecycle.sql
       # Solo Beta acquisition rides the same freshly replayed database. These two files prove
@@ -912,14 +922,17 @@ jobs:
       # durable reconciler (landed correlation → executed; >24h unconfirmed → failed; fresh/recent left as-is;
       # §59 in-body JWT-caller refusal). Rides this replayed DB for the same §24 reason as the proofs above.
       - run: supabase test db supabase/tests/paige_orchestration_companion_minting.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # INT-179 Slice 2b: a decision never overwrites an act in flight, detail is merged, and the dispatch claim
       # goes to exactly one claimant (never on a held, settled or ambiguous act; stale claims re-takeable above a
       # floor; service role only). The eight-session race on real rows runs in the Layer C proof below (case F).
       - run: supabase test db supabase/tests/paige_act_dispatch_claim.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Slice 2b milestone 2: a dispatcher that dies after claiming is recovered (automatic acts re-driven, bounded;
       # approved acts handed back to the approver; unprovable outcomes recorded ambiguous, never replayed). The real-
       # drainer crash cases run in the Layer C proof below (cases G and H).
       - run: supabase test db supabase/tests/paige_dispatch_crash_recovery.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/resend_receipt_reliability.sql
       - run: node scripts/proof/resend-receipt-concurrency.mjs
         env:
@@ -929,6 +942,7 @@ jobs:
       # authenticated user of that same tenant). Rides this job for the same reason as the two
       # above — the expensive part is `supabase start` + `db reset` (§24).
       - run: supabase test db supabase/tests/business_context_readiness.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - name: Original EXP01 reviewed Setup receipt full-schema authority
         run: |
           npm ci
@@ -946,6 +960,7 @@ jobs:
           PGPASSWORD: postgres
         if: ${{ !cancelled() }}
       - run: supabase test db supabase/tests/secure_browser_control_plane_security.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # PC-1 — concurrent budget enforcement: 12 racing service-role callers against a day
       # budget that admits 4; the gate's FOR UPDATE reservation must refuse the other 8.
       - run: node scripts/proof/secure-browser-browse-budget-concurrency.mjs
@@ -957,8 +972,10 @@ jobs:
       # loudly. Every real member on production has the two agreeing, so a proof built on
       # real-shaped data alone would pass while either defect shipped.
       - run: supabase test db supabase/tests/team_authority_readiness.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Business Mission owner/RLS/lifecycle proof and true concurrent replay/CAS proof.
       - run: supabase test db supabase/tests/business_mission_foundation.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/exp13_mission_document_intent.sql
         if: ${{ !cancelled() }}
       - run: node scripts/proof/exp13-mission-source-concurrency.mjs
@@ -970,6 +987,7 @@ jobs:
       - run: supabase test db supabase/tests/e2_read_receipt_labels.sql
       - run: supabase test db supabase/tests/social_foundation.sql
       - run: supabase test db supabase/tests/social_foundation_rls.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_connection_lifecycle.sql
       # coach_clients status consistency (migration 20270426000000): six policies honour an
       # assignment only while it is active, and reactivation restores access. Carries the same
@@ -1085,12 +1103,14 @@ jobs:
       # a foreign source_thread_id grants no discovery of the linked conversation (§9/§13). Rides this
       # job for the same §24 reason as the proofs above — the cost is `supabase start` + `db reset`.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/source_thread_link_scope.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — changing a connection's stored endpoint revokes its approvals, the
       # connection-keyed twin of _mcp_revoke_approvals_on_endpoint_change (migration 20270322000000).
       # Proves a non-endpoint edit and a same-address re-encryption do NOT revoke; a re-point and a
       # disconnect DO; and the DELETE is scoped to the one connection_id (a sibling is untouched).
       # Rides this replayed DB for the same §24 reason as the proofs above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_endpoint_revokes_approvals.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — Phase C durable, endpoint-bound consent (migration 20270323000000,
       # #1262 findings 2/3). Proves the writer binds the current endpoint and refuses an endpoint-less
       # connection; verify_mcp_connection_approval authorizes only a stored approval whose pin +
@@ -1098,6 +1118,7 @@ jobs:
       # contract_changed, approval_not_endpoint_bound, approval_expired, action_shape_changed; and the
       # writer's §9 tenant guard refuses a cross-tenant connection while allowing the same-tenant one.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_durable_endpoint_bound_consent.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — a url-auth (credential-in-URL) connection is CONFIGURED (INT-079,
       # migration 20270326000000). Proves get_mcp_connection_secret resolves a url row (server_url_ct
       # present, both tokens null, auth_kind='url') configured:true — load-bearing against the prior
@@ -1191,6 +1212,7 @@ jobs:
       # yet", and that no pin/schema_hash/authority_hash/endpoint_hash/args_shape_hash/approver
       # uuid crosses — checked by VALUE so a rename cannot defeat it.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_tool_catalog_tenant_scope.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # The OAuth flow must refuse the REST facet, or it overwrites an unrecoverable API key.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_oauth_refuses_the_rest_facet.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # Connected MCP Gateway — Slice ② OAuth GRANT WRITER (migration 20270333000000): complete_mcp_oauth_grant
@@ -1209,6 +1231,7 @@ jobs:
       # monthly caps, idempotency, rollover, ambiguity settlement, provider parity, and a
       # true two-session exact-cap race. No provider request is made by either proof.
       - run: supabase test db supabase/tests/paige_voice_budget_control.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/paige-voice-budget-concurrency.mjs
         env:
           PAIGE_VOICE_BUDGET_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres

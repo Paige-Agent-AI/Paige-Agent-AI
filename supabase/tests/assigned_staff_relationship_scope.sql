@@ -144,12 +144,12 @@ SELECT is(current_setting('as_scope.own')::int, 1,
 SELECT is(current_setting('as_scope.other')::int, 0,
   'and not a matching invitation in another tenant');
 
--- 16. The policy reads client_contact_methods, which an anonymous caller holds no privilege on; it is
--- scoped to signed-in callers (the only ones it ever admitted), so an anonymous read still runs.
+-- 16. Pre-auth invitation discovery uses the token-bound peek_tenant_invite
+-- function. The native SQL role cannot enumerate invitation rows directly.
 SELECT set_config('request.jwt.claims', '', true);
 SET LOCAL ROLE anon;
-SELECT lives_ok($q$SELECT count(*) FROM public.invitations$q$,
-  'an anonymous read of invitations still runs rather than failing on the client''s addresses');
+SELECT throws_ok($q$SELECT count(*) FROM public.invitations$q$,
+  '42501', NULL, 'an anonymous caller cannot read the raw invitations table');
 RESET ROLE;
 
 -- 17. Removing the client's link removes the relationship with it (structural).

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -51,10 +51,11 @@ const command = (exe, args, input = "", allowFailure = false) => new Promise((re
   child.stdin?.end(input);
 });
 
-const psql = (sql, allowFailure = false) => command(
+const connection = () => ["-h", "127.0.0.1", "-p", String(port), "-U", "postgres"];
+const psql = (sql, allowFailure = false, database = "postgres") => command(
   executable("psql"),
   [
-    "-h", "127.0.0.1", "-p", String(port), "-U", "postgres", "-d", "postgres",
+    ...connection(), "-d", database,
     "-X", "-q", "-A", "-t", "--no-password", "--set", "ON_ERROR_STOP=1",
   ],
   `\\set VERBOSITY verbose\n${sql}`,
@@ -115,11 +116,23 @@ try {
 
   await command(executable("initdb"), ["-D", cluster, "-U", "postgres", "--auth=trust", "--no-locale", "--encoding=UTF8"]);
   started = true;
-  await command(executable("pg_ctl"), [
-    "-D", cluster, "-l", join(cluster, "postgres.log"), "-w", "-t", "30",
-    "-o", `-h 127.0.0.1 -p ${port} -c max_connections=20`, "start",
-  ]);
+  const log = join(cluster, "postgres.log");
+  const sockets = process.platform === "win32" ? "" : " -c unix_socket_directories=";
+  try {
+    await command(executable("pg_ctl"), [
+      "-D", cluster, "-l", log, "-w", "-t", "30",
+      "-o", `-h 127.0.0.1 -p ${port} -c max_connections=20${sockets}`, "start",
+    ]);
+  } catch (error) {
+    const diagnostic = existsSync(log) ? readFileSync(log, "utf8").trim().split(/\r?\n/).slice(-8).join("\n") : "";
+    if (!diagnostic) throw error;
+    throw new Error(`Disposable PostgreSQL did not start:\n${diagnostic}`, { cause: error });
+  }
 
+  const serverVersion = (await psql("SHOW server_version_num")).stdout;
+  const dataDirectory = (await psql("SHOW data_directory")).stdout;
+  assert.match(serverVersion, /^16\d{4}$/, "Work recovery proof requires PostgreSQL 16");
+  assert.equal(realpathSync(dataDirectory), realpathSync(cluster), "Refusing a non-fixture PostgreSQL cluster");
   await psql(fixtureSchema);
   await psql(migration);
   const rollbackResult = await psql(rollbackProof);
@@ -194,6 +207,21 @@ try {
   `);
   assert.equal(finalState.stdout, "claimed|2|1");
   console.log("PASS: two concurrent service-role workers raced one work row; exactly one claimed it, the loser failed closed, and one row remained at attempt 2.");
+
+  const identityRead = `
+    select id::text, tenant_id::text, initiating_user_id::text, idempotency_key, status, attempt_count
+    from public.paige_durable_work where id='${workId}';
+  `;
+  const before = (await psql(identityRead)).stdout;
+  assert.ok(before.startsWith(workId + "|"), "Original Work receipt did not read back");
+  const dump = join(cluster, "work-source-first.dump");
+  await command(executable("pg_dump"), [...connection(), "-w", "--format=custom", "--file", dump, "--dbname=postgres"]);
+  await psql("CREATE DATABASE restored_work");
+  await command(executable("pg_restore"), [...connection(), "-w", "--exit-on-error", "--dbname=restored_work", dump]);
+  assert.equal((await psql(identityRead, false, "restored_work")).stdout, before);
+  const restoredContract = await psql(rollbackProof, false, "restored_work");
+  assert.match(restoredContract.stderr, /PAIGE_DURABLE_WORK_ENVELOPE_PROVEN/);
+  console.log("PASS: Work identity, scope, state, and the caller contract survived database restore.");
 } finally {
   if (started) {
     await command(executable("pg_ctl"), ["-D", cluster, "-m", "immediate", "-w", "stop"], "", true);

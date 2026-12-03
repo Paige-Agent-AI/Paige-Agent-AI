@@ -62,10 +62,26 @@ begin
     select coalesce(jsonb_agg(e.value order by e.ordinality),'[]'::jsonb)
     from jsonb_array_elements(v_rows) with ordinality e where e.ordinality<=200));
 end; $$;
-alter function paige_operations_read.crm_work(uuid,uuid,uuid) owner to paige_operations_task_projection;
-revoke create on schema paige_operations_read from paige_operations_task_projection;
 revoke all on function paige_operations_read.crm_work(uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function paige_operations_read.crm_work(uuid,uuid,uuid) to authenticated;
+
+-- PostgreSQL 16 gives a non-superuser creator ADMIN on the new role, but
+-- ownership transfer also requires SET. Grant only that option until transfer.
+do $owner$
+declare temporary_set boolean := not pg_has_role(current_user,'paige_operations_task_projection','SET');
+begin
+  if temporary_set then
+    execute format('grant paige_operations_task_projection to %I with inherit false, set true',current_user);
+  end if;
+  alter function paige_operations_read.crm_work(uuid,uuid,uuid) owner to paige_operations_task_projection;
+  if temporary_set then
+    execute format('revoke set option for paige_operations_task_projection from %I',current_user);
+    if pg_has_role(current_user,'paige_operations_task_projection','SET') then
+      raise exception 'OPERATIONS_TASK_PROJECTION_TEMPORARY_SET_RETAINED';
+    end if;
+  end if;
+end $owner$;
+revoke create on schema paige_operations_read from paige_operations_task_projection;
 do $acl$
 begin
   if exists (select 1 from pg_proc f

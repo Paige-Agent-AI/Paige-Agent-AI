@@ -586,7 +586,9 @@ jobs:
       - run: supabase test db supabase/tests/paige_live_pilot_feature_guard.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/paige_live_runtime_claim.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/paige_live_session_transition.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # M0 (Deep Research, 2026-10-03): research tenant lineage — the matrix's database halves
       # (cross-tenant refusal by role, active-workspace scope switching, fail-closed persistence,
       # no-tenant-parameter RPCs, policy shapes). The engine-side lineage logic is pinned by
@@ -680,9 +682,11 @@ jobs:
       # #826: the setup-completion marker trigger — save fires, registration
       # alone does not (the MAJOR-1 scope), failed saves roll back.
       - run: supabase test db supabase/tests/solo_setup_completion_marker.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # PR3 Canonical Parity: every Solo producer creates a canonically
       # routable tenant by construction; broken shapes fail closed.
       - run: supabase test db supabase/tests/canonical_solo_provisioning.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP08: every new Solo account, from each of those producers, gets the same Team Hub (list,
       # a DM with PAIGE and each of the six specialists, a channel and a first message).
       - run: supabase test db supabase/tests/exp08_team_hub_new_solo_parity.sql

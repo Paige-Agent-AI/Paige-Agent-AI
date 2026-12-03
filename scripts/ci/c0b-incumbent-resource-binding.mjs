@@ -1569,7 +1569,8 @@ const SOURCES = {
   "supabase/functions/_shared/smtp.ts": "0e3ea569f3728dde3329bb5281ef0afb9d592a4f080b3535b2bb7da62799f5ff",
   "supabase/functions/_shared/sales-invoice-delivery/binding.ts": "4e95a90d3a145278d3cb27f64865d26dc968d1c8cf7937dea2feac584e307b77",
   "supabase/functions/_shared/agreements/token.ts": "793e1c0a521fc0ea3b39e5761f87cdad7fee67a73b2110ac1f2963992b20eeea",
-  "supabase/functions/_shared/model-fabric.ts": "9058cc767840247d076ec3eefa0390c716c2868c923c8e376bf70b8cc70c2a43",
+  // The non-streaming consumer guard rejects non-model classes before any route work.
+  "supabase/functions/_shared/model-fabric.ts": "63f7c6fa760bfae7f5871fa0ef89030f84b13e06c4341c53c86a8efba84d73ab",
   // ANT-166 OpenRouter 402 subtype diagnostic (2026-11-18): `llm-trace.ts` METADATA_ALLOWLIST gains
   // `provider_failure_class` so the sanitized closed-code billing subtype (billing_account,
   // billing_key_limit, billing_per_request, billing) is persisted even for metadata_only traces.

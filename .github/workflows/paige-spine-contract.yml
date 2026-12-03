@@ -21,6 +21,8 @@ on:
       - "scripts/proof/exp05-zion-calendar-read-candidate.sql"
       - "supabase/tests/fixtures/exp05-zion-calendar-original-native.json"
       - "supabase/migrations/**"
+      - "scripts/proof/paige-durable-work-concurrency.mjs"
+      - "supabase/tests/paige_durable_work_envelope.sql"
       - "supabase/tests/e09_cura_preparation_readback.sql"
       - "scripts/proof/e09-cura-preparation-concurrency.mjs"
       - "scripts/proof/e09-cura-preparation-concurrency.test.mjs"
@@ -229,6 +231,28 @@ jobs:
       # than one it never claimed.
       - run: npx vitest run src/__tests__/paige-spine-registry.test.ts src/__tests__/paige-spine-sql-contract.test.ts src/__tests__/paige-spine-chat-binding.test.ts src/__tests__/paige-spine-mind-binding.test.ts src/__tests__/paige-spine-business-context-readiness.test.ts src/__tests__/paige-spine-team-authority.test.ts src/__tests__/paige-spine-business-mission.test.ts src/solo/paigeClientScope.test.ts
 
+  work-source-first:
+    name: Original Work source-first PostgreSQL proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install PostgreSQL 16
+        run: |
+          if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-16
+          fi
+      - name: Verify Work concurrency and restore from Git source
+        env:
+          PG_PROOF_BIN: /usr/lib/postgresql/16/bin
+        run: node scripts/proof/paige-durable-work-concurrency.mjs
+
   database-contract:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -243,53 +267,27 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.109.1
-      # The rebuilt database must hold production's API-role grants, or a proof exercising a policy
-      # as `authenticated` dies at the grant layer ("permission denied for table clients") before
-      # the policy runs. Most of production's grants came from project default privileges that no
-      # migration wrote, so no replay can produce them; they are read from production instead.
-      # READ-ONLY (pg_dump + ledger), through the one script CI uses to read production, BEFORE the
-      # local stack starts, and the project is unlinked again before any test SQL runs.
-      # A pull request from a fork gets no repository secrets, so it cannot read production's
-      # baseline, and it must never be given them. Say so plainly instead of failing on a missing
-      # token: a maintainer brings a fork contribution in by pushing its branch to this repository.
-      # (Owner ruling, 2026-09-27: fork PRs fail closed on this required check.)
-      - name: Refuse fork pull requests (no production access for forks)
-        env:
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_REPO: ${{ github.repository }}
+      # Build the exact Git tree against a disposable local PostgreSQL compatibility stack.
+      # The legacy provider and its credentials are outside native qualification.
+      - name: Start the clean source database
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+      - name: Capture the local source migration ledger and grants
         run: |
-          if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
-            echo "::error::database-contract reads production's schema and cannot run for a pull request from a fork ($HEAD_REPO). A maintainer must push this branch to $BASE_REPO and open the pull request from there."
-            exit 1
-          fi
-          echo "Pull request branch is in $BASE_REPO; the production baseline can be read."
-      - name: Verify baseline dump routing and failure handling (synthetic, no production access)
-        run: node --test scripts/ci/__tests__/production-baseline.test.mjs
-      - name: Read production's baseline (read-only)
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
-        run: .github/scripts/prod-readonly-baseline.sh "$RUNNER_TEMP/prod"
-      - run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
-      # INT-309: the research persistence grants — runs on the FRESH-BUILT database, where
-      # every tree migration (including this change's GRANT) is ambiently applied. Later,
-      # the reproduce/reconcile machinery re-derives grant state from production — which
-      # lacks this migration until it deploys — and that interplay is grant-ordering-proof.sh's
-      # own subject; proving the matrix here keeps this proof independent of that ordering.
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/source-baseline"
+          mkdir -p "$baseline"
+          psql -X -Aqt -v ON_ERROR_STOP=1 postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+            -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version' \
+            > "$baseline/recorded_versions.txt"
+          test -s "$baseline/recorded_versions.txt"
+          supabase db dump --local -f "$baseline/baseline_schema.sql"
+          supabase db dump --local --schema public -f "$baseline/baseline_public_acl.sql"
+          test -s "$baseline/baseline_schema.sql"
+          test -s "$baseline/baseline_public_acl.sql"
       - run: supabase test db supabase/tests/research_persist_service_grants.sql
         if: ${{ !cancelled() }}
-      # Production's grants are reproduced on the schema production actually has, and only then is
-      # the change under review applied on top — so its own grants and revokes, dynamic SQL,
-      # schema-wide ones and out-of-order migrations included, land exactly as written. Guessing
-      # which objects a pending migration touches was tried and fails both ways (§39 review on
-      # #1487). The sequence and its failure modes are documented in the script.
-      - name: Reproduce production's grants, then apply the change under review
-        run: scripts/ci/reproduce-production-grants.sh "$RUNNER_TEMP/prod"
 
-      # INT-339: actual stored Analytics and scoped evidence contracts. Use this
-      # existing rebuilt database after production grants and the candidate apply;
-      # the disabled #574 premerge workflow is deliberately left untouched.
+      # INT-339: actual stored Analytics and scoped evidence contracts on clean source.
       - name: Analytics privacy and evidence authorization (rolled back)
         if: ${{ !cancelled() }}
         run: |
@@ -1057,7 +1055,7 @@ jobs:
         env:
           CI: "true"
       # INT-179 Layer C end-to-end: the PRODUCTION native-event drainer and execute-approval files run
-      # unmodified under Deno against this rebuilt database (production's grants reproduced above), with
+      # unmodified under Deno against the complete clean source schema, with
       # synthetic SOLO workspaces only: auto lane executes once with its transition, canonical re-read,
       # receipt and Rail; replay, re-drive and concurrent delivery write no second effect; confirm holds
       # and only the workspace owner's approval runs it (foreign owner and plain member refused); off
@@ -1167,7 +1165,7 @@ jobs:
       # ("the grant set covers every table the runner modules .from()"); PR7 added two read
       # targets without the grants and every scheduled sweep errored until 20271115100000.
       # This pin makes the rule executable against the REBUILT database (real roles, real
-      # tables, production-truth ACLs via reproduce-production-grants.sh) — the comms-job
+      # tables and source-defined ACLs) — the comms-job
       # database is empty at step time, so wiring it there was a vacuous green (review P1 of
       # 5c6a8a0ab: without roles/tables every assertion errors, and only ON_ERROR_STOP
       # converts that into a red). ON_ERROR_STOP is set at the step level, as here.
@@ -1235,14 +1233,10 @@ jobs:
       - name: Original EXP06 Studio populated local Data API composition
         if: ${{ !cancelled() }}
         run: node scripts/proof/exp06-studio-confirmation-full-schema.mjs --http-final --original-ci-teardown
-      # The grant reproduction must never overwrite the change under review. A migration production
-      # has not recorded is written at runtime (never committed); its GRANT and REVOKE must survive
-      # the job's rebuild → reproduce → apply sequence, and the reconcile alone must erase them
-      # (negative control). Last, because it rebuilds the database the proofs above used.
-      - name: Grant reproduction keeps the change under review (ordering proof)
+      # Exercise migration ordering against the source-built baseline last, since the
+      # proof rebuilds the database after the service and security contracts finish.
+      - name: Source baseline grant and revoke ordering proof
         if: ${{ !cancelled() }}
         run: |
           node scripts/ci/reproduce-production-grants.mjs --self-test
-          scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/prod"
-
-
+          scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/source-baseline"

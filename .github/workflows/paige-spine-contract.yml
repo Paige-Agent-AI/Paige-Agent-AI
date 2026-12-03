@@ -1239,4 +1239,4 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           node scripts/ci/reproduce-production-grants.mjs --self-test
-          scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/source-baseline"
+          scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/source-baseline" --source-baseline

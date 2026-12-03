@@ -24,6 +24,7 @@ insert into public.tenant_members(tenant_id,user_id,role,status,is_owner) values
  ('ef010000-0000-4000-8000-000000001111','ef010000-0000-4000-8000-000000000004','admin','active',false);
 insert into public.profiles(user_id,active_tenant_id) values
  ('ef010000-0000-4000-8000-000000000001','ef010000-0000-4000-8000-000000001111'),
+ ('ef010000-0000-4000-8000-000000000003','ef010000-0000-4000-8000-000000001111'),
  ('ef010000-0000-4000-8000-000000000004','ef010000-0000-4000-8000-000000001111')
 on conflict(user_id) do update set active_tenant_id=excluded.active_tenant_id;
 insert into public.clients(id,tenant_id,created_by,first_name,last_name,account_number,linked_user_id,assigned_coach_user_id) values
@@ -37,6 +38,51 @@ insert into public.user_roles(user_id,role) values ('ef010000-0000-4000-8000-000
 select pg_temp.ops_check(has_function_privilege('authenticated','public.operations_crm_work_read(uuid,uuid)','EXECUTE'),'native authenticated grant');
 select pg_temp.ops_check(not has_function_privilege('anon','public.operations_crm_work_read(uuid,uuid)','EXECUTE'),'native anon denied');
 select pg_temp.ops_check(not has_function_privilege('service_role','public.operations_crm_work_read(uuid,uuid)','EXECUTE'),'native service denied');
+select pg_temp.ops_check(not has_column_privilege('anon','public.profiles','active_tenant_id','SELECT')
+  and not has_column_privilege('anon','public.profiles','active_tenant_id','UPDATE'),'anonymous workspace pointer access denied');
+select set_config('request.jwt.claims','{"sub":"ef010000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+set local role authenticated;
+select pg_temp.ops_check((select count(*) from (
+  select user_id,active_tenant_id,agency_login_default from public.profiles
+  where user_id='ef010000-0000-4000-8000-000000000001' for update
+) own_profile)=1,'the workspace selector and CRM lock can read the scoped own profile');
+select pg_temp.ops_check((select count(user_id) from public.profiles
+  where user_id='ef010000-0000-4000-8000-000000000004')=0,'profile RLS hides the other actor');
+with changed as (
+  update public.profiles set active_tenant_id='ef020000-0000-4000-8000-000000002222'
+  where user_id='ef010000-0000-4000-8000-000000000004' returning user_id
+)
+select pg_temp.ops_check((select count(*) from changed)=0,'profile RLS prevents editing the other actor');
+with changed as (
+  update public.profiles set active_tenant_id='ef020000-0000-4000-8000-000000002222'
+  where user_id='ef010000-0000-4000-8000-000000000001' returning user_id
+)
+select pg_temp.ops_check((select count(*) from changed)=1,'an active member can change and read back the own workspace pointer');
+update public.profiles set active_tenant_id='ef010000-0000-4000-8000-000000001111'
+  where user_id='ef010000-0000-4000-8000-000000000001';
+select pg_temp.ops_refused($s$select ssn_encrypted from public.profiles$s$,'raw sensitive profile read denied');
+select pg_temp.ops_refused($s$update public.profiles set ssn_encrypted=null$s$,'raw sensitive profile write denied');
+select pg_temp.ops_refused($s$update public.profiles set agency_login_default=null$s$,'login preference retains its RPC writer');
+reset role;
+select set_config('request.jwt.claims','{"sub":"ef010000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+set local role authenticated;
+select pg_temp.ops_refused($s$update public.profiles set active_tenant_id='ef020000-0000-4000-8000-000000002222'
+  where user_id='ef010000-0000-4000-8000-000000000003'$s$,'ungranted workspace pointer denied');
+reset role;
+savepoint suspended_workspace_fixture;
+select set_config('request.jwt.claim.sub','',true);
+select set_config('request.jwt.claims','{}',true);
+update public.tenant_members set status='suspended'
+  where tenant_id='ef010000-0000-4000-8000-000000001111' and user_id='ef010000-0000-4000-8000-000000000003';
+select set_config('request.jwt.claims','{"sub":"ef010000-0000-4000-8000-000000000003","role":"authenticated"}',true);
+set local role authenticated;
+select pg_temp.ops_check(public.current_user_tenant_id() is null,'a revoked member cannot resolve the prior workspace');
+update public.profiles set active_tenant_id=null where user_id='ef010000-0000-4000-8000-000000000003';
+select pg_temp.ops_refused($s$update public.profiles set active_tenant_id='ef010000-0000-4000-8000-000000001111'
+  where user_id='ef010000-0000-4000-8000-000000000003'$s$,'revoked workspace pointer denied');
+reset role;
+rollback to savepoint suspended_workspace_fixture;
+release savepoint suspended_workspace_fixture;
 select set_config('request.jwt.claims','{"sub":"ef010000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 set local role authenticated;
 select pg_temp.ops_check(jsonb_array_length(public.operations_crm_work_read('ef010000-0000-4000-8000-000000000001','ef010000-0000-4000-8000-000000001111')->'tasks')=2,'global admin elsewhere cannot read unrelated or foreign work');

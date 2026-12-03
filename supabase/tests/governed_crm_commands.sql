@@ -148,6 +148,7 @@ SELECT throws_ok($$INSERT INTO public.paige_invoices(tenant_id,contact_id,deal_i
 -- The executor itself remains SECURITY DEFINER and is the only production mutation surface.
 GRANT SELECT,UPDATE ON public.clients,public.paige_workspace_events TO service_role;
 GRANT SELECT ON public.businesses TO service_role;
+GRANT SELECT (id, status, updated_at, created_at, description, metadata) ON public.tasks TO service_role;
 -- `authenticated` already holds these on production (measured 2026-09-26; reproduced in CI by
 -- scripts/ci/reproduce-production-grants.mjs), so the privilege layer is not what protects this
 -- table: RLS plus the lineage trigger are. The grant is kept explicit so this adversarial proof

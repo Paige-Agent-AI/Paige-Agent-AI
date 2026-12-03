@@ -48,21 +48,39 @@ function fixture(options: { primaryStatus?: number; budget?: () => Promise<numbe
   const budget = { traceAdmin: () => ({}), resolveCeiling: async () => 10, accruedSpendToday: options.budget ?? (async () => 0), BudgetExceeded, enforceBudget };
   const ports = { ...constants, ...failures, ...types, ...budget, Deno: { env: { get: (key: string) => key.endsWith('API_KEY') ? 'controlled-not-a-secret' : undefined } }, fetch: fetchPort, traceLLMCall };
   const claude = moduleAt('_shared/claude.ts', ports);
+  const { scrubSecrets } = moduleAt('_shared/llm-trace.ts');
   // moduleAt strips imports: supply the REAL new canonical pricing dependency,
   // preserving actual provider translation rather than stubbing its arithmetic.
-  const openai = moduleAt('_shared/openai-responses.ts', { ...ports, ...openrouter, ...moduleAt('_shared/token-pricing.ts'), envKey: () => 'controlled-not-a-secret', assertModelAllowed: () => {} });
+  const openai = moduleAt('_shared/openai-responses.ts', { ...ports, ...openrouter, ...moduleAt('_shared/token-pricing.ts'), scrubSecrets, envKey: () => 'controlled-not-a-secret', assertModelAllowed: () => {} });
   const policy = moduleAt('_shared/paige-turn/route.ts', { ...constants, ...openrouter });
   const fabric = moduleAt('_shared/model-fabric.ts', { ...ports, ...claude, ...openai, ...policy, ...openrouter, envKey: () => undefined });
   const legacy = vi.fn(async (_job?: unknown, _body?: unknown, _trace?: unknown) => ({ model: 'controlled-legacy', choices: [{ message: { content: strategyText } }] }));
   const adapter = (flag: boolean) => moduleAt<ResearchModule>('paige-deep-research/fabric.ts', { routedChatCompletion: legacy, fabricCompletion: fabric.fabricCompletion }, flag);
   const recall = vi.fn(options.recall ?? (async () => []));
   const strategist = moduleAt<StrategyModule>('_shared/reasoning/strategize.ts', { routedChatCompletion: legacy, fabricCompletion: fabric.fabricCompletion, recallSimilar: recall });
-  return { calls, traces, legacy, recall, adapter, strategist };
+  return { calls, traces, legacy, recall, adapter, strategist, complete: fabric.fabricCompletion as (...args: unknown[]) => Promise<unknown> };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('Research prepared Fabric uses actual shared attempts and recording transports', () => {
+  it.each(["deterministic", "unsupported", undefined])("rejects class %s before any budget or provider path", async cognitiveClass => {
+    const budget = vi.fn(async () => 0);
+    const authority = vi.fn(async () => true);
+    const test = fixture({ budget });
+    for (const pinned of [undefined, { tier: "reasoning" }]) {
+      await expect(test.complete({ ...body, cognitive_class: cognitiveClass, job: 'research_unit_synthesis' }, {
+        trace: { tenant_id: tenant },
+        beforeProviderAttempt: authority,
+        pinned,
+      })).rejects.toThrow("fabricCompletion: cognitive_class must name a model-backed class");
+    }
+    expect(budget).not.toHaveBeenCalled();
+    expect(authority).not.toHaveBeenCalled();
+    expect(test.calls).toHaveLength(0);
+    expect(test.traces).toHaveLength(0);
+  });
+
   it.each(phases)('%s forwards native scope and the same signal before provider dispatch', async phase => {
     const test = fixture(); const signal = new AbortController().signal;
     const gate = vi.fn(async () => false);

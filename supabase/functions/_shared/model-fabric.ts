@@ -509,6 +509,9 @@ export async function fabricCompletion(
 ): Promise<FabricCompletionResult> {
   const started = Date.now();
   const cls = request.cognitive_class;
+  if (typeof cls !== "string" || !Object.hasOwn(CLASS_POLICY, cls)) {
+    throw new Error("fabricCompletion: cognitive_class must name a model-backed class");
+  }
   const klass = streamingClass(cls);
   if (!JOB_IDENTITY.test(request.job)) throw new Error("fabricCompletion: job must be a snake_case job identity");
   const enabled = {

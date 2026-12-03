@@ -726,7 +726,9 @@ jobs:
           node scripts/proof/exp08-owner-recovery-notice-state-native-proof.mjs --self-test
           supabase test db supabase/tests/exp08_owner_recovery_notice_state_native.sql
       - run: supabase test db supabase/tests/solo_team_invite_workspace_authority.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_team_invite_recipient_binding.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Additive E09 customer-safe relationship/profile foundation; no new CI database.
       - run: supabase test db supabase/tests/client_portal_self_projection.sql
         if: ${{ !cancelled() }}
@@ -801,6 +803,7 @@ jobs:
       # Knowledge only for an entitled business, re-checked at read; paused/merged/suspended cut off; exact
       # chunks only; kind-aware snapshot refs; the settle lock covers business rows (withdraw → withheld).
       - run: supabase test db supabase/tests/e09_customer_knowledge_v2.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Teach CURA: the business publisher's bounded inventory reads the original
       # Knowledge/share/window/receipt records. It publishes nothing and refuses
       # customers, ordinary members, bare operators and another active workspace.

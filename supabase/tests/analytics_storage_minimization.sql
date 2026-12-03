@@ -25,12 +25,18 @@ SELECT pg_temp.assert_true(NOT EXISTS ((SELECT id,row_value FROM privacy_replay_
 SELECT pg_temp.assert_true(NOT has_function_privilege('authenticated','analytics_privacy.minimize_text(text,boolean)','EXECUTE'), 'no public sanitizer API');
 SELECT pg_temp.assert_true(NOT has_function_privilege('service_role','analytics_privacy.minimize_row()','EXECUTE'), 'service role has no helper authority');
 
--- Exercise direct SQL and service-role writers against the actual table triggers.
+-- Exercise both original INSERT callers with default IDs. The fixture owner
+-- observes trigger output and exercises UPDATE without making the event writer an editor.
 DO $$
-DECLARE writer text; row_id uuid; click_id bigint; event_row public.analytics_events; click_row public.referral_clicks; probe text;
+DECLARE
+  writer text;
+  marker text;
+  sequence_no integer := 0;
+  event_row public.analytics_events;
+  click_row public.referral_clicks;
+  probe text;
 BEGIN
   FOREACH writer IN ARRAY ARRAY['postgres','service_role'] LOOP
-    EXECUTE format('SET LOCAL ROLE %I',writer);
     FOREACH probe IN ARRAY ARRAY[
       '/brand-new-flow/AAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBB',
       '/brand-new-flow/AAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBB/done',
@@ -45,54 +51,52 @@ BEGIN
       'prose token=short-secret',
       'prose ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef suffix'
     ] LOOP
+      sequence_no := sequence_no + 1;
+      marker := 'native-analytics-probe-' || sequence_no;
+      EXECUTE format('SET LOCAL ROLE %I',writer);
       INSERT INTO public.analytics_events(event_name,event_category,page_path,referrer,utm_source,utm_medium,utm_campaign,referral_code,device_type,properties)
-      VALUES ('test_privacy_event','system',probe,probe,probe,probe,probe,probe,probe,
-        jsonb_build_object('nested',jsonb_build_array(jsonb_build_object('value',probe)), 'query','private prose','question','private prose','top_titles',jsonb_build_array('private prose'), 'lender_name','Test Lender','amount_cents',12345,'currency','USD','tier','solo'))
-      RETURNING id INTO row_id;
-      -- Verify the stored result as the direct proof actor (service role may not read).
+      VALUES (marker,'system',probe,probe,probe,probe,probe,probe,probe,
+        jsonb_build_object('nested',jsonb_build_array(jsonb_build_object('value',probe)), 'query','private prose','question','private prose','top_titles',jsonb_build_array('private prose'), 'lender_name','Test Lender','amount_cents',12345,'currency','USD','tier','solo'));
+      INSERT INTO public.referral_clicks(referral_code,user_agent,landing_path,utm_source,utm_medium,utm_campaign,country)
+      VALUES (marker,probe,probe,probe,probe,probe,probe);
       RESET ROLE;
-      SELECT * INTO event_row FROM public.analytics_events WHERE id=row_id;
+
+      SELECT * INTO STRICT event_row FROM public.analytics_events WHERE event_name=marker;
       PERFORM pg_temp.assert_true(event_row.page_path <> probe,writer || ' INSERT removes credential class');
       PERFORM pg_temp.assert_true(event_row::text !~ '(AAAAAAAAAAAAAAA|BBBBBBBBBBBBBBBB|aaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbb|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef|abcdefabcdefabcdefabcdefabcdefab|short-secret)',writer || ' no credential or split fragment survives');
       PERFORM pg_temp.assert_true(event_row.referrer=event_row.page_path AND event_row.utm_campaign=event_row.page_path AND event_row.device_type=event_row.page_path,writer || ' covers textual sinks');
       PERFORM pg_temp.assert_true(event_row.properties #>> '{nested,0,value}' = event_row.page_path,writer || ' covers nested properties');
       PERFORM pg_temp.assert_true(NOT event_row.properties ?| ARRAY['query','question','top_titles'],writer || ' drops raw prose fields');
       PERFORM pg_temp.assert_true(event_row.properties @> '{"lender_name":"Test Lender","amount_cents":12345,"currency":"USD","tier":"solo"}'::jsonb,writer || ' preserves metrics/categories/lender name');
-      EXECUTE format('SET LOCAL ROLE %I',writer);
-      UPDATE public.analytics_events SET page_path=probe,referrer=probe,properties=jsonb_build_object('nested',jsonb_build_array(probe)) WHERE id=row_id;
-      RESET ROLE;
-      SELECT * INTO event_row FROM public.analytics_events WHERE id=row_id;
-      PERFORM pg_temp.assert_true(event_row::text !~ '(AAAAAAAAAAAAAAA|BBBBBBBBBBBBBBBB|aaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbb|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef|abcdefabcdefabcdefabcdefabcdefab|short-secret)',writer || ' UPDATE has no credential or split fragment');
-      EXECUTE format('SET LOCAL ROLE %I',writer);
-      UPDATE public.analytics_events SET page_path='/join/update-secret',properties='{"question":"private prose","value":"/join/update-secret"}' WHERE id=row_id;
-      INSERT INTO public.referral_clicks(referral_code,user_agent,landing_path,utm_source,utm_medium,utm_campaign,country)
-      VALUES ('test-referral',probe,probe,probe,probe,probe,probe) RETURNING id INTO click_id;
-      RESET ROLE;
-      SELECT * INTO event_row FROM public.analytics_events WHERE id=row_id;
-      PERFORM pg_temp.assert_true(event_row.page_path='/join/<redacted>' AND event_row.properties->>'value'='/join/<redacted>',writer || ' UPDATE analytics enforced');
-      SELECT * INTO click_row FROM public.referral_clicks WHERE id=click_id;
+
+      SELECT * INTO STRICT click_row FROM public.referral_clicks WHERE referral_code=marker;
       PERFORM pg_temp.assert_true(click_row.landing_path <> probe AND click_row.user_agent=click_row.landing_path AND click_row.country=click_row.landing_path,writer || ' referral INSERT enforced');
       PERFORM pg_temp.assert_true(click_row::text !~ '(AAAAAAAAAAAAAAA|BBBBBBBBBBBBBBBB|aaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbb|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef|abcdefabcdefabcdefabcdefabcdefab|short-secret)',writer || ' referral INSERT has no credential or split fragment');
-      EXECUTE format('SET LOCAL ROLE %I',writer);
-      UPDATE public.referral_clicks SET landing_path=probe,user_agent=probe WHERE id=click_id;
-      RESET ROLE;
-      SELECT * INTO click_row FROM public.referral_clicks WHERE id=click_id;
-      PERFORM pg_temp.assert_true(click_row::text !~ '(AAAAAAAAAAAAAAA|BBBBBBBBBBBBBBBB|aaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbb|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef|abcdefabcdefabcdefabcdefabcdefab|short-secret)',writer || ' referral UPDATE has no credential or split fragment');
-      EXECUTE format('SET LOCAL ROLE %I',writer);
-      UPDATE public.referral_clicks SET landing_path='/u/update-secret' WHERE id=click_id;
-      RESET ROLE;
-      PERFORM pg_temp.assert_true((SELECT landing_path='/u/<redacted>' FROM public.referral_clicks WHERE id=click_id),writer || ' referral UPDATE enforced');
-      EXECUTE format('SET LOCAL ROLE %I',writer);
+
+      UPDATE public.analytics_events SET page_path=probe,referrer=probe,properties=jsonb_build_object('nested',jsonb_build_array(probe)) WHERE id=event_row.id;
+      SELECT * INTO STRICT event_row FROM public.analytics_events WHERE event_name=marker;
+      PERFORM pg_temp.assert_true(event_row::text !~ '(AAAAAAAAAAAAAAA|BBBBBBBBBBBBBBBB|aaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbb|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef|abcdefabcdefabcdefabcdefabcdefab|short-secret)','fixture UPDATE removes credentials after ' || writer || ' INSERT');
+      UPDATE public.analytics_events SET page_path='/join/update-secret',properties='{"question":"private prose","value":"/join/update-secret"}' WHERE id=event_row.id;
+      SELECT * INTO STRICT event_row FROM public.analytics_events WHERE event_name=marker;
+      PERFORM pg_temp.assert_true(event_row.page_path='/join/<redacted>' AND event_row.properties->>'value'='/join/<redacted>','fixture UPDATE enforces Analytics minimization after ' || writer || ' INSERT');
+
+      UPDATE public.referral_clicks SET landing_path=probe,user_agent=probe WHERE id=click_row.id;
+      SELECT * INTO STRICT click_row FROM public.referral_clicks WHERE referral_code=marker;
+      PERFORM pg_temp.assert_true(click_row::text !~ '(AAAAAAAAAAAAAAA|BBBBBBBBBBBBBBBB|aaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbb|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef|abcdefabcdefabcdefabcdefabcdefab|short-secret)','fixture UPDATE removes referral credentials after ' || writer || ' INSERT');
+      UPDATE public.referral_clicks SET landing_path='/u/update-secret' WHERE id=click_row.id;
+      PERFORM pg_temp.assert_true((SELECT landing_path='/u/<redacted>' FROM public.referral_clicks WHERE id=click_row.id),'fixture UPDATE enforces referral minimization after ' || writer || ' INSERT');
     END LOOP;
-    RESET ROLE;
   END LOOP;
 END $$;
 
 SET LOCAL ROLE authenticated;
-INSERT INTO public.analytics_events(id,event_name,event_category,page_path,session_id,properties)
-VALUES ('10000000-0000-0000-0000-000000000003','test_privacy_event','system','/join/authenticated-secret','ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef','{"nested":{"value":"/join/authenticated-secret"}}');
+INSERT INTO public.analytics_events(event_name,event_category,page_path,session_id,properties)
+VALUES ('test_privacy_authenticated_insert','system','/join/authenticated-secret','ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef','{"nested":{"value":"/join/authenticated-secret"}}');
 RESET ROLE;
-SELECT pg_temp.assert_true(page_path='/join/<redacted>' AND session_id='<redacted>' AND properties#>>'{nested,value}'='/join/<redacted>', 'authenticated direct INSERT passes existing own/null-user policy and minimizes') FROM public.analytics_events WHERE id='10000000-0000-0000-0000-000000000003';
+SELECT pg_temp.assert_true(
+ (SELECT page_path='/join/<redacted>' AND session_id='<redacted>' AND properties#>>'{nested,value}'='/join/<redacted>'
+  FROM public.analytics_events WHERE event_name='test_privacy_authenticated_insert'),
+ 'authenticated direct INSERT passes existing own/null-user policy and minimizes');
 
 DO $$
 DECLARE route text;

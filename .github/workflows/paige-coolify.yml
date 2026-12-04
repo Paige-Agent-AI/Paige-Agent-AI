@@ -47,6 +47,25 @@ jobs:
         env:
           REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash .github/paige-coolify/build.sh "$REVIEW_HEAD" "paige-pr:$REVIEW_HEAD"
+      - name: Verify the DOMPurify version embedded in the local image
+        env:
+          REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network none --read-only --entrypoint /bin/sh "paige-pr:$REVIEW_HEAD" -ec '
+            set -- /usr/share/nginx/html/assets/purify.es-*.js
+            test "$#" -eq 1
+            test -f "$1"
+            cat "$1"
+          ' | python3 -I -c '
+          import hashlib, re, sys
+          asset = sys.stdin.buffer.read(200000)
+          assert 1000 < len(asset) < 200000
+          assert all(marker in asset for marker in (b"ALLOWED_URI_REGEXP", b"FORBID_CONTENTS", b"SANITIZE_NAMED_PROPS"))
+          versions = set(re.findall(rb"(?:DOMPurify\s+|\.version\s*=\s*[\x22\x27])(3\.[0-9]+\.[0-9]+)", asset))
+          assert versions == {b"3.5.0"}, versions
+          print("DOMPurify 3.5.0 asset SHA-256:", hashlib.sha256(asset).hexdigest())
+          '
 
   build:
     if: >-

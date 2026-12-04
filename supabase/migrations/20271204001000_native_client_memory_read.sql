@@ -31,8 +31,7 @@ CREATE POLICY client_memory_workspace_read ON public.client_memory
     )
     AND (
       public.is_tenant_member(tenant_id)
-      OR public.is_tenant_owner(auth.uid(), tenant_id)
-      OR public.agency_can_manage_child(tenant_id, auth.uid())
+      OR public.agency_can_manage_child(tenant_id)
     )
   );
 

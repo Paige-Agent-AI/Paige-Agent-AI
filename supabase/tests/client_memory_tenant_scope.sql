@@ -12,7 +12,7 @@
 -- ============================================================================
 BEGIN;
 
-SELECT plan(18);
+SELECT plan(19);
 
 -- Exercise the authenticated API role and source-declared grants with the original RLS policies.
 
@@ -93,6 +93,9 @@ SELECT is((SELECT count(*)::int FROM public.client_memory WHERE content = 'cm-r3
   'the subject policy cannot reach their own record in a different workspace');
 SELECT throws_ok($q$SELECT metadata FROM public.client_memory$q$,
   '42501', NULL, 'the browser projection excludes stored memory metadata');
+SELECT throws_ok($q$
+  SELECT public.agency_can_manage_child('a5510000-0000-0000-0000-00000000000a', auth.uid())$q$,
+  '42501', NULL, 'the agency helper with an explicit actor remains private');
 RESET ROLE;
 SELECT set_config('request.jwt.claims', '{"sub":"a5510000-0000-0000-0000-0000000005a1","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;

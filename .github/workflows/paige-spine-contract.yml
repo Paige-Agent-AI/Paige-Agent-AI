@@ -1169,10 +1169,12 @@ jobs:
       # verbatim (A), always closed-shaped (B), prose refused at the write (C), foreign-tenant
       # clean (D). Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_connection_error_code_readback.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP10 Team Hub (ANT-164, directive 385a54eb): the NEXUS roster registration
       # (20271122070008) — the one append to the nexus platform row's DM scope (A/D), no other
       # agent's row touched (B), and the append's own predicate is replay-idempotent (C).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/exp10_nexus_team_hub_connection_read.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — Slice ② foundation (migration 20270332000000): the OAuth-state store
       # (begin/consume single-use + encrypted verifier + expiry + §9 cross-tenant refusal), INT-152
       # (config_generation trigger bump on endpoint/credential/status-reset — never on a probe result;
@@ -1206,6 +1208,7 @@ jobs:
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - name: Systems Check saved-source integrity (47 assertions; rolled back)
         run: supabase test db supabase/tests/systems_check_source_integrity.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # There must be exactly ONE public.record_capability_run (migration 20270411090000).
       # 20270107000000 added four trailing params as a NEW signature instead of replacing the
       # old one, and issued no DROP — so BOTH were live with defaults past the fifth argument,
@@ -1215,6 +1218,7 @@ jobs:
       # next migration that reaches for a second overload fails here instead of silently
       # switching the Rail off again. Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/record_capability_run_single_overload.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Door 1 (migration 20270412090000): a tenant reads its OWN tool catalogue and nothing
       # else. The obvious implementation — mirror get_mcp_connections_v2 — is WRONG and leaks
       # every tenant to every other: v2's isolation lives in its WHERE tenant_id LIST filter,

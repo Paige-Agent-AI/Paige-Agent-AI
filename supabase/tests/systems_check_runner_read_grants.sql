@@ -28,19 +28,22 @@
 
 BEGIN;
 
--- The CRM runner requests an exact count with only id in its projection and tenant_id
--- in its filter. Exercise that query as the real database role so the source-declared
--- column grant is sufficient and removing either column fails qualification.
+-- The CRM and operator doctrine runners request exact counts using only these
+-- projections and filters. Exercise both as the actual service identity so a
+-- source-declared column grant is sufficient and an incomplete grant fails.
 SET LOCAL ROLE service_role;
 SELECT count(id)
   FROM public.clients
   WHERE tenant_id = '00000000-0000-0000-0000-000000000000'::uuid;
+SELECT count(user_id)
+  FROM public.user_roles
+  WHERE role = 'super_admin';
 RESET ROLE;
 
 -- ── (A) the complete enumerated runner read-set is service_role-readable ──────────────────
 -- Maintained list: regenerate with
 --   grep -rhoE 'from\("[a-z0-9_]+"' supabase/functions/_shared/systems-check-runners/ | sort -u
--- and keep that set equal to the array plus the explicitly qualified clients query above.
+-- and keep that set equal to the array plus the two explicitly qualified queries above.
 -- The maintenance rule 20260816160000 set covers every `.from()` target. The character
 -- class must include 0-9 — tenant_n8n_connections and tenant_a2p_registrations carry digits
 -- and a digits-less recipe silently drops them (review P3/P2 of 5c6a8a0ab).
@@ -66,7 +69,6 @@ BEGIN
     'tenant_twilio_subaccounts',
     'tenant_workflows',
     'tenants',
-    'user_roles',
     'webhook_event_log'
   ] LOOP
     IF NOT has_table_privilege('service_role', 'public.' || t, 'SELECT') THEN

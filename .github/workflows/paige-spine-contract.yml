@@ -963,6 +963,7 @@ jobs:
       - run: supabase test db supabase/tests/resend_receipt_reliability.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/resend-receipt-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           RECEIPT_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # The business_context.readiness contract: grant surface, both caller paths, and the role
@@ -992,6 +993,7 @@ jobs:
       # PC-1 — concurrent budget enforcement: 12 racing service-role callers against a day
       # budget that admits 4; the gate's FOR UPDATE reservation must refuse the other 8.
       - run: node scripts/proof/secure-browser-browse-budget-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           RECEIPT_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # The team.authority contract. Its load-bearing fixture is a caller who is the legal owner of
@@ -1012,12 +1014,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/business_mission_numeric_targets.sql
       - run: supabase test db supabase/tests/business_mission_target_attribution.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/e2_read_receipt_labels.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_foundation.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_foundation_rls.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_connection_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # coach_clients status consistency (migration 20270426000000): six policies honour an
       # assignment only while it is active, and reactivation restores access. Carries the same
       # `!cancelled()` condition as the CRM patch proof above, for the same measured reason: the
@@ -1126,7 +1131,9 @@ jobs:
         env:
           CI: "true"
       - run: psql -v ON_ERROR_STOP=1 -f scripts/sql/social-foundation-legacy-shape-proof.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: psql -v ON_ERROR_STOP=1 -f scripts/sql/social-foundation-tenant-shaped-proof.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Trusted task↔thread link — RLS SET-ROLE proof that the edge's server-side validation read
       # (id + tenant + caller_user_id) denies a cross-tenant/forged/account-switched thread, and that
       # a foreign source_thread_id grants no discovery of the linked conversation (§9/§13). Rides this
@@ -1277,6 +1284,7 @@ jobs:
       - run: supabase test db supabase/tests/paige_voice_budget_control.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/paige-voice-budget-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           PAIGE_VOICE_BUDGET_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # And the two-session concurrency proof that the approval-write vs endpoint-change RACE is closed:
@@ -1288,13 +1296,17 @@ jobs:
       # that unknown/foreign/owner_only stay one indistinguishable refusal, and that an expired
       # or pin-drifted approval is not counted as consent.
       - run: node scripts/proof/mcp-gateway-tools-action.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/mcp-gateway-endpoint-consent-race.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           MCP_GATEWAY_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - run: node scripts/proof/business-mission-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           BUSINESS_MISSION_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - run: node scripts/proof/business-mission-target-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           MISSION_TARGET_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - name: Original EXP06 Studio populated local Data API composition

@@ -21,6 +21,8 @@ on:
       - "scripts/proof/exp05-zion-calendar-read-candidate.sql"
       - "supabase/tests/fixtures/exp05-zion-calendar-original-native.json"
       - "supabase/migrations/**"
+      - "scripts/proof/paige-durable-work-concurrency.mjs"
+      - "supabase/tests/paige_durable_work_envelope.sql"
       - "supabase/tests/e09_cura_preparation_readback.sql"
       - "scripts/proof/e09-cura-preparation-concurrency.mjs"
       - "scripts/proof/e09-cura-preparation-concurrency.test.mjs"
@@ -229,6 +231,28 @@ jobs:
       # than one it never claimed.
       - run: npx vitest run src/__tests__/paige-spine-registry.test.ts src/__tests__/paige-spine-sql-contract.test.ts src/__tests__/paige-spine-chat-binding.test.ts src/__tests__/paige-spine-mind-binding.test.ts src/__tests__/paige-spine-business-context-readiness.test.ts src/__tests__/paige-spine-team-authority.test.ts src/__tests__/paige-spine-business-mission.test.ts src/solo/paigeClientScope.test.ts
 
+  work-source-first:
+    name: Original Work source-first PostgreSQL proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install PostgreSQL 16
+        run: |
+          if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-16
+          fi
+      - name: Verify Work concurrency and restore from Git source
+        env:
+          PG_PROOF_BIN: /usr/lib/postgresql/16/bin
+        run: node scripts/proof/paige-durable-work-concurrency.mjs
+
   database-contract:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -243,60 +267,40 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.109.1
-      # The rebuilt database must hold production's API-role grants, or a proof exercising a policy
-      # as `authenticated` dies at the grant layer ("permission denied for table clients") before
-      # the policy runs. Most of production's grants came from project default privileges that no
-      # migration wrote, so no replay can produce them; they are read from production instead.
-      # READ-ONLY (pg_dump + ledger), through the one script CI uses to read production, BEFORE the
-      # local stack starts, and the project is unlinked again before any test SQL runs.
-      # A pull request from a fork gets no repository secrets, so it cannot read production's
-      # baseline, and it must never be given them. Say so plainly instead of failing on a missing
-      # token: a maintainer brings a fork contribution in by pushing its branch to this repository.
-      # (Owner ruling, 2026-09-27: fork PRs fail closed on this required check.)
-      - name: Refuse fork pull requests (no production access for forks)
-        env:
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_REPO: ${{ github.repository }}
-        run: |
-          if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
-            echo "::error::database-contract reads production's schema and cannot run for a pull request from a fork ($HEAD_REPO). A maintainer must push this branch to $BASE_REPO and open the pull request from there."
-            exit 1
-          fi
-          echo "Pull request branch is in $BASE_REPO; the production baseline can be read."
-      - name: Verify baseline dump routing and failure handling (synthetic, no production access)
-        run: node --test scripts/ci/__tests__/production-baseline.test.mjs
-      - name: Read production's baseline (read-only)
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
-        run: .github/scripts/prod-readonly-baseline.sh "$RUNNER_TEMP/prod"
-      - run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
-      # INT-309: the research persistence grants — runs on the FRESH-BUILT database, where
-      # every tree migration (including this change's GRANT) is ambiently applied. Later,
-      # the reproduce/reconcile machinery re-derives grant state from production — which
-      # lacks this migration until it deploys — and that interplay is grant-ordering-proof.sh's
-      # own subject; proving the matrix here keeps this proof independent of that ordering.
-      - run: supabase test db supabase/tests/research_persist_service_grants.sql
-        if: ${{ !cancelled() }}
-      # Production's grants are reproduced on the schema production actually has, and only then is
-      # the change under review applied on top — so its own grants and revokes, dynamic SQL,
-      # schema-wide ones and out-of-order migrations included, land exactly as written. Guessing
-      # which objects a pending migration touches was tried and fails both ways (§39 review on
-      # #1487). The sequence and its failure modes are documented in the script.
-      - name: Reproduce production's grants, then apply the change under review
-        run: scripts/ci/reproduce-production-grants.sh "$RUNNER_TEMP/prod"
-
-      # INT-339: actual stored Analytics and scoped evidence contracts. Use this
-      # existing rebuilt database after production grants and the candidate apply;
-      # the disabled #574 premerge workflow is deliberately left untouched.
-      - name: Analytics privacy and evidence authorization (rolled back)
-        if: ${{ !cancelled() }}
+      # Build the exact Git tree against a disposable local PostgreSQL compatibility stack.
+      # The legacy provider and its credentials are outside native qualification.
+      - name: Start the clean source database
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+      - name: Capture the local source migration ledger and grants
+        id: native_source_baseline
         run: |
           set -euo pipefail
+          baseline="$RUNNER_TEMP/source-baseline"
+          mkdir -p "$baseline"
+          psql -X -Aqt -v ON_ERROR_STOP=1 postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+            -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version' \
+            > "$baseline/recorded_versions.txt"
+          test -s "$baseline/recorded_versions.txt"
+          supabase db dump --local -f "$baseline/baseline_schema.sql"
+          supabase db dump --local --schema public -f "$baseline/baseline_public_acl.sql"
+          test -s "$baseline/baseline_schema.sql"
+          test -s "$baseline/baseline_public_acl.sql"
+      - run: supabase test db supabase/tests/research_persist_service_grants.sql
+        if: ${{ !cancelled() }}
+
+      # INT-339: actual stored Analytics and scoped evidence contracts on clean source.
+      - name: Analytics privacy and evidence authorization (rolled back)
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          failed=0
           for proof in analytics_storage_minimization analytics_referral_authorization analytics_evidence_authorization settings_analytics_metric_producers shared_metric_evidence marketing_metric_producer; do
-            psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f "supabase/tests/$proof.sql"
+            if ! psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f "supabase/tests/$proof.sql"; then
+              printf '::error::Native Analytics proof failed: %s\n' "$proof"
+              failed=1
+            fi
           done
+          exit "$failed"
 
       # INT-298 MBC 3a: campaign ↔ asset links through the real writer and read, on this rebuilt
       # database after the candidate apply (tenant, archive and member-visibility negatives).
@@ -440,6 +444,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_engagement_evidence_read.sql
       - name: Operations delivery submission and review contracts
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_delivery_submissions.sql
 
       - name: Operations Delivery current item authorization (rolled back)
@@ -459,10 +464,12 @@ jobs:
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_delivery_artifact_read.sql
 
       - name: Operations nominated reviewer discovery (rolled back)
+        id: delivery_reviewer_discovery_proof
         if: ${{ !cancelled() }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_delivery_review_discovery.sql
 
       - name: Operations reviewer discovery real source-change races
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' && steps.delivery_reviewer_discovery_proof.outcome == 'success' }}
         env:
           OPERATIONS_DISCOVERY_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node scripts/proof/operations-review-discovery-concurrency.mjs
@@ -580,14 +587,19 @@ jobs:
       # Third-party speech availability is platform-owned, distinct from the
       # caller's existing tenant membership/role and Paige thread entitlement.
       - run: supabase test db supabase/tests/paige_live_pilot_feature_guard.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/paige_live_runtime_claim.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/paige_live_session_transition.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # M0 (Deep Research, 2026-10-03): research tenant lineage — the matrix's database halves
       # (cross-tenant refusal by role, active-workspace scope switching, fail-closed persistence,
       # no-tenant-parameter RPCs, policy shapes). The engine-side lineage logic is pinned by
       # src/__tests__/deep-research-m0-contract.test.ts.
       - run: supabase test db supabase/tests/research_tenant_lineage.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/s5_owner_memory_backfill.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/int345_calling_readiness_mirror.sql
         if: ${{ !cancelled() }}
       # Governed CRM/Pipeline: tenant, authority, idempotency, destructive preview, readback, and Rail proof.
@@ -666,6 +678,7 @@ jobs:
       # Vibe Media Credit Ledger: append-only, closure math, anti-leakage release
       # gate, lazy mint, RLS, and the §59 service-role surface (2026-09-12).
       - run: supabase test db supabase/tests/media_credit_ledger.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Behavioural proof for the Solo Team invitation seam, against the schema `db reset` just
       # replayed from zero. It rides this job deliberately rather than standing up a second
       # Postgres: the expensive part is `supabase start` + `db reset`, and duplicating it to run
@@ -673,9 +686,11 @@ jobs:
       # #826: the setup-completion marker trigger — save fires, registration
       # alone does not (the MAJOR-1 scope), failed saves roll back.
       - run: supabase test db supabase/tests/solo_setup_completion_marker.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # PR3 Canonical Parity: every Solo producer creates a canonically
       # routable tenant by construction; broken shapes fail closed.
       - run: supabase test db supabase/tests/canonical_solo_provisioning.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP08: every new Solo account, from each of those producers, gets the same Team Hub (list,
       # a DM with PAIGE and each of the six specialists, a channel and a first message).
       - run: supabase test db supabase/tests/exp08_team_hub_new_solo_parity.sql
@@ -714,7 +729,9 @@ jobs:
           node scripts/proof/exp08-owner-recovery-notice-state-native-proof.mjs --self-test
           supabase test db supabase/tests/exp08_owner_recovery_notice_state_native.sql
       - run: supabase test db supabase/tests/solo_team_invite_workspace_authority.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_team_invite_recipient_binding.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Additive E09 customer-safe relationship/profile foundation; no new CI database.
       - run: supabase test db supabase/tests/client_portal_self_projection.sql
         if: ${{ !cancelled() }}
@@ -729,6 +746,7 @@ jobs:
       - run: supabase test db supabase/tests/customer_invitation_operation.sql
         if: ${{ !cancelled() }}
       - run: supabase test db supabase/tests/customer_invitation_delivery.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/customer_invitation_catalogue.sql
         if: ${{ !cancelled() }}
       # E09 Agreements: a customer lists, opens-to-sign and downloads only their own Sales Agreements;
@@ -789,6 +807,7 @@ jobs:
       # Knowledge only for an entitled business, re-checked at read; paused/merged/suspended cut off; exact
       # chunks only; kind-aware snapshot refs; the settle lock covers business rows (withdraw → withheld).
       - run: supabase test db supabase/tests/e09_customer_knowledge_v2.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Teach CURA: the business publisher's bounded inventory reads the original
       # Knowledge/share/window/receipt records. It publishes nothing and refuses
       # customers, ordinary members, bare operators and another active workspace.
@@ -885,45 +904,66 @@ jobs:
       # The owner's real send through create_solo_team_invite, accepted through accept_solo_team_invite,
       # for Member and Admin across two businesses: no hand-written token.
       - run: supabase test db supabase/tests/solo_team_invite_accept_end_to_end.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_team_removal_authority.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_team_invite_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Solo Beta acquisition rides the same freshly replayed database. These two files prove
       # that ordinary browser callers cannot use generic provisioning or cross-user status reads,
       # and that the fixed offer/atomic fulfillment functions retain their least-privilege grants.
       - run: supabase test db supabase/tests/solo_beta_authz_hardening.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_offer_boundary.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_offer.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_trial_attempt.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_signup_intake.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_signup_owner.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_checkout_event.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_workspace.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_meet_live.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_workspace_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_welcome_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP00 live-incident regression: the REAL claim→fulfill sequence must
       # complete end-to-end (the ambiguous reference_id broke the first-ever
       # real fulfillment; this drives the exact webhook call shape).
       - run: supabase test db supabase/tests/solo_beta_fulfill_qualified_returning.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Platform-issued promotional Solo access is a separate service-only lane:
       # no Stripe binding, one explicit grant, one workspace, and retry-safe receipts.
       - run: supabase test db supabase/tests/promotional_solo_grant.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Layer C · C5 slice 2 — the companion-mint trigger's column contract + idempotency, the
       # cancellation-sync (reject/skip → cancelled, never clobbering an executed act), the direct-approve
       # guard (an orchestration approval reaches approved only via the executor's act_outcome stamp), and the
       # durable reconciler (landed correlation → executed; >24h unconfirmed → failed; fresh/recent left as-is;
       # §59 in-body JWT-caller refusal). Rides this replayed DB for the same §24 reason as the proofs above.
       - run: supabase test db supabase/tests/paige_orchestration_companion_minting.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # INT-179 Slice 2b: a decision never overwrites an act in flight, detail is merged, and the dispatch claim
       # goes to exactly one claimant (never on a held, settled or ambiguous act; stale claims re-takeable above a
       # floor; service role only). The eight-session race on real rows runs in the Layer C proof below (case F).
       - run: supabase test db supabase/tests/paige_act_dispatch_claim.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Slice 2b milestone 2: a dispatcher that dies after claiming is recovered (automatic acts re-driven, bounded;
       # approved acts handed back to the approver; unprovable outcomes recorded ambiguous, never replayed). The real-
       # drainer crash cases run in the Layer C proof below (cases G and H).
       - run: supabase test db supabase/tests/paige_dispatch_crash_recovery.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/resend_receipt_reliability.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/resend-receipt-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           RECEIPT_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # The business_context.readiness contract: grant surface, both caller paths, and the role
@@ -931,6 +971,7 @@ jobs:
       # authenticated user of that same tenant). Rides this job for the same reason as the two
       # above — the expensive part is `supabase start` + `db reset` (§24).
       - run: supabase test db supabase/tests/business_context_readiness.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - name: Original EXP01 reviewed Setup receipt full-schema authority
         run: |
           npm ci
@@ -948,9 +989,11 @@ jobs:
           PGPASSWORD: postgres
         if: ${{ !cancelled() }}
       - run: supabase test db supabase/tests/secure_browser_control_plane_security.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # PC-1 — concurrent budget enforcement: 12 racing service-role callers against a day
       # budget that admits 4; the gate's FOR UPDATE reservation must refuse the other 8.
       - run: node scripts/proof/secure-browser-browse-budget-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           RECEIPT_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # The team.authority contract. Its load-bearing fixture is a caller who is the legal owner of
@@ -959,8 +1002,10 @@ jobs:
       # loudly. Every real member on production has the two agreeing, so a proof built on
       # real-shaped data alone would pass while either defect shipped.
       - run: supabase test db supabase/tests/team_authority_readiness.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Business Mission owner/RLS/lifecycle proof and true concurrent replay/CAS proof.
       - run: supabase test db supabase/tests/business_mission_foundation.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/exp13_mission_document_intent.sql
         if: ${{ !cancelled() }}
       - run: node scripts/proof/exp13-mission-source-concurrency.mjs
@@ -969,10 +1014,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/business_mission_numeric_targets.sql
       - run: supabase test db supabase/tests/business_mission_target_attribution.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/e2_read_receipt_labels.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_foundation.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_foundation_rls.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/social_connection_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # coach_clients status consistency (migration 20270426000000): six policies honour an
       # assignment only while it is active, and reactivation restores access. Carries the same
       # `!cancelled()` condition as the CRM patch proof above, for the same measured reason: the
@@ -1057,7 +1107,7 @@ jobs:
         env:
           CI: "true"
       # INT-179 Layer C end-to-end: the PRODUCTION native-event drainer and execute-approval files run
-      # unmodified under Deno against this rebuilt database (production's grants reproduced above), with
+      # unmodified under Deno against the complete clean source schema, with
       # synthetic SOLO workspaces only: auto lane executes once with its transition, canonical re-read,
       # receipt and Rail; replay, re-drive and concurrent delivery write no second effect; confirm holds
       # and only the workspace owner's approval runs it (foreign owner and plain member refused); off
@@ -1081,18 +1131,22 @@ jobs:
         env:
           CI: "true"
       - run: psql -v ON_ERROR_STOP=1 -f scripts/sql/social-foundation-legacy-shape-proof.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: psql -v ON_ERROR_STOP=1 -f scripts/sql/social-foundation-tenant-shaped-proof.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Trusted task↔thread link — RLS SET-ROLE proof that the edge's server-side validation read
       # (id + tenant + caller_user_id) denies a cross-tenant/forged/account-switched thread, and that
       # a foreign source_thread_id grants no discovery of the linked conversation (§9/§13). Rides this
       # job for the same §24 reason as the proofs above — the cost is `supabase start` + `db reset`.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/source_thread_link_scope.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — changing a connection's stored endpoint revokes its approvals, the
       # connection-keyed twin of _mcp_revoke_approvals_on_endpoint_change (migration 20270322000000).
       # Proves a non-endpoint edit and a same-address re-encryption do NOT revoke; a re-point and a
       # disconnect DO; and the DELETE is scoped to the one connection_id (a sibling is untouched).
       # Rides this replayed DB for the same §24 reason as the proofs above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_endpoint_revokes_approvals.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — Phase C durable, endpoint-bound consent (migration 20270323000000,
       # #1262 findings 2/3). Proves the writer binds the current endpoint and refuses an endpoint-less
       # connection; verify_mcp_connection_approval authorizes only a stored approval whose pin +
@@ -1100,18 +1154,21 @@ jobs:
       # contract_changed, approval_not_endpoint_bound, approval_expired, action_shape_changed; and the
       # writer's §9 tenant guard refuses a cross-tenant connection while allowing the same-tenant one.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_durable_endpoint_bound_consent.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — a url-auth (credential-in-URL) connection is CONFIGURED (INT-079,
       # migration 20270326000000). Proves get_mcp_connection_secret resolves a url row (server_url_ct
       # present, both tokens null, auth_kind='url') configured:true — load-bearing against the prior
       # `<> 'none'` guard — while a bearer row with no tokens and a url row with no endpoint both stay
       # configured:false (fail-closed preserved).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_url_auth_configured.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — consent is bound to the LOADED endpoint (INT-078, migration 20270327000000).
       # Proves get_mcp_connection_secret returns endpoint_hash, and verify_mcp_connection_approval refuses
       # endpoint_load_mismatch when the loaded endpoint differs from the approved one EVEN THOUGH the row's
       # current endpoint still matches (the load-bearing TOCTOU catch), keeps endpoint_changed for a moved
       # row, and refuses loaded_endpoint_hash_required when the required loaded hash is NULL/empty.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_endpoint_load_binding.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — owner_only visibility is caller-authority enforced (INT-082/INT-089,
       # migration 20270328000000). Proves get_mcp_connection_secret returns `visibility` (and STILL
       # returns endpoint_hash — the 4th replace did not drop INT-078), and that the single mapping
@@ -1120,6 +1177,7 @@ jobs:
       # holds NOTHING for an ordinary member (even one carrying a global staff role — §59 trap), a NULL
       # actor (no service-role bypass), and a different tenant's owner (§9).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_owner_only_visibility.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — the endpoint setter (INT-099, migration 20270330000000). Proves the
       # re-bind invariant (a changed endpoint never inherits the old secret; approvals revoked through
       # the setter; A→B→A no resurrection), the mcp.connections.manage capability gate (owner/tenant-admin
@@ -1127,6 +1185,7 @@ jobs:
       # refusal, the same-transaction hashes-only paige_audit_log write with audit-fail⇒no-commit (A1),
       # the write-only return (A3), and the static https/SSRF URL validation (A4).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_endpoint_setter.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — the registry-native connection WRITERS (G1a-1, migration 20270331000000).
       # Proves create_mcp_connection / create_mcp_rest_connection (accept/reject matrix, F4 credential-bundle
       # enumeration, REST lane), disconnect_mcp_connection (soft disable incl. the url-embedded credential
@@ -1134,14 +1193,17 @@ jobs:
       # re-key = reconnect (enabled restored), get_mcp_connections_v2.configured honest for url/none, and the
       # §51 per-tier write matrix + A1/A3 no-leak. Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_connection_create.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP10 PR15: the tenant's own connection list carries the probe's CLOSED error code —
       # verbatim (A), always closed-shaped (B), prose refused at the write (C), foreign-tenant
       # clean (D). Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_connection_error_code_readback.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP10 Team Hub (ANT-164, directive 385a54eb): the NEXUS roster registration
       # (20271122070008) — the one append to the nexus platform row's DM scope (A/D), no other
       # agent's row touched (B), and the append's own predicate is replay-idempotent (C).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/exp10_nexus_team_hub_connection_read.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — Slice ② foundation (migration 20270332000000): the OAuth-state store
       # (begin/consume single-use + encrypted verifier + expiry + §9 cross-tenant refusal), INT-152
       # (config_generation trigger bump on endpoint/credential/status-reset — never on a probe result;
@@ -1149,6 +1211,7 @@ jobs:
       # without clobbering the fresh config/catalog), and INT-153 (the writer bearer/header min-length floor
       # through create_mcp_connection, oauth exempt). Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_oauth_state_and_hardenings.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Paige can SEE her MCP connections (migration 20270410214500). list_integration_surface read
       # ONLY channel_connectors, so every MCP connection a tenant owned was invisible to her — absent,
       # not stale. Proves: the channel_connectors half is untouched (§58, incl. from_address/
@@ -1163,17 +1226,20 @@ jobs:
       # ordinary-member side); and no credential material crosses. Rides this replayed DB for the same
       # §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/integrations_surface_sees_mcp.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP10: the Systems Check runner read-set grant pin. 20260816160000 declared the rule
       # ("the grant set covers every table the runner modules .from()"); PR7 added two read
       # targets without the grants and every scheduled sweep errored until 20271115100000.
       # This pin makes the rule executable against the REBUILT database (real roles, real
-      # tables, production-truth ACLs via reproduce-production-grants.sh) — the comms-job
+      # tables and source-defined ACLs) — the comms-job
       # database is empty at step time, so wiring it there was a vacuous green (review P1 of
       # 5c6a8a0ab: without roles/tables every assertion errors, and only ON_ERROR_STOP
       # converts that into a red). ON_ERROR_STOP is set at the step level, as here.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/systems_check_runner_read_grants.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - name: Systems Check saved-source integrity (47 assertions; rolled back)
         run: supabase test db supabase/tests/systems_check_source_integrity.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # There must be exactly ONE public.record_capability_run (migration 20270411090000).
       # 20270107000000 added four trailing params as a NEW signature instead of replacing the
       # old one, and issued no DROP — so BOTH were live with defaults past the fifth argument,
@@ -1183,6 +1249,7 @@ jobs:
       # next migration that reaches for a second overload fails here instead of silently
       # switching the Rail off again. Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/record_capability_run_single_overload.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Door 1 (migration 20270412090000): a tenant reads its OWN tool catalogue and nothing
       # else. The obvious implementation — mirror get_mcp_connections_v2 — is WRONG and leaks
       # every tenant to every other: v2's isolation lives in its WHERE tenant_id LIST filter,
@@ -1193,8 +1260,10 @@ jobs:
       # yet", and that no pin/schema_hash/authority_hash/endpoint_hash/args_shape_hash/approver
       # uuid crosses — checked by VALUE so a rename cannot defeat it.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_tool_catalog_tenant_scope.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # The OAuth flow must refuse the REST facet, or it overwrites an unrecoverable API key.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_oauth_refuses_the_rest_facet.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — Slice ② OAuth GRANT WRITER (migration 20270333000000): complete_mcp_oauth_grant
       # re-keys a 'none' shell to oauth (tokens ENCRYPTED, granted scopes recorded, status→pending_verification,
       # config_generation BUMPED, routing facts returned, loader round-trips); §9/§59 refuses a cross-tenant
@@ -1202,16 +1271,20 @@ jobs:
       # one _mcp_assert_credential_bundle home so an empty token / missing issuer / missing client_id / expired
       # token can never persist an unusable grant. Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_oauth_grant_writer.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — the approval future-expiry TRIGGER (migration 20270334000000, Codex P2).
       # Proves trg_mcp_reject_past_approval_expiry refuses a non-future expires_at atomically at write
       # time — on a direct insert AND end-to-end through set_mcp_connection_approval (the approve TOCTOU),
       # incl. the ON CONFLICT UPDATE path — while a future and a NULL expiry are stored.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_approval_future_expiry.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # PAIGE Voice V1a — capability-gated zero/disabled configuration, tenant + platform
       # monthly caps, idempotency, rollover, ambiguity settlement, provider parity, and a
       # true two-session exact-cap race. No provider request is made by either proof.
       - run: supabase test db supabase/tests/paige_voice_budget_control.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/paige-voice-budget-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           PAIGE_VOICE_BUDGET_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       # And the two-session concurrency proof that the approval-write vs endpoint-change RACE is closed:
@@ -1223,26 +1296,26 @@ jobs:
       # that unknown/foreign/owner_only stay one indistinguishable refusal, and that an expired
       # or pin-drifted approval is not counted as consent.
       - run: node scripts/proof/mcp-gateway-tools-action.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/mcp-gateway-endpoint-consent-race.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           MCP_GATEWAY_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - run: node scripts/proof/business-mission-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           BUSINESS_MISSION_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - run: node scripts/proof/business-mission-target-concurrency.mjs
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         env:
           MISSION_TARGET_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - name: Original EXP06 Studio populated local Data API composition
         if: ${{ !cancelled() }}
         run: node scripts/proof/exp06-studio-confirmation-full-schema.mjs --http-final --original-ci-teardown
-      # The grant reproduction must never overwrite the change under review. A migration production
-      # has not recorded is written at runtime (never committed); its GRANT and REVOKE must survive
-      # the job's rebuild → reproduce → apply sequence, and the reconcile alone must erase them
-      # (negative control). Last, because it rebuilds the database the proofs above used.
-      - name: Grant reproduction keeps the change under review (ordering proof)
+      # Exercise migration ordering against the source-built baseline last, since the
+      # proof rebuilds the database after the service and security contracts finish.
+      - name: Source baseline grant and revoke ordering proof
         if: ${{ !cancelled() }}
         run: |
           node scripts/ci/reproduce-production-grants.mjs --self-test
-          scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/prod"
-
-
+          scripts/ci/grant-ordering-proof.sh "$RUNNER_TEMP/source-baseline" --source-baseline

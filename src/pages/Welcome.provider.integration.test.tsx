@@ -140,7 +140,7 @@ describe("Welcome with the mounted canonical tenant provider", () => {
   async function mount() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {
-      root.render(<QueryClientProvider client={client}><TenantProvider><MemoryRouter initialEntries={["/welcome?checkout=success"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      root.render(<QueryClientProvider client={client}><TenantProvider><MemoryRouter initialEntries={["/welcome?checkout=success"]}>
         <ContextProbe />
         <LeaveWelcome />
         <Routes>

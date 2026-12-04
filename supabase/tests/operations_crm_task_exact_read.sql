@@ -31,6 +31,7 @@ insert into public.tasks(id,tenant_id,user_id,title,status,metadata) values
  ('ed350000-0000-4000-8000-000000020004','ed350000-0000-4000-8000-000000002222','ed350000-0000-4000-8000-000000000004','Neutral future tenant task','pending',null);
 select set_config('request.jwt.claims','{"sub":"ed350000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 set local role authenticated;
+select pg_temp.task_refused($s$select metadata from public.tasks$s$,'raw Task metadata remains inaccessible directly');
 select pg_temp.task_check(jsonb_array_length(public.operations_crm_work_read('ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000001111')->'tasks')=200,'old list remains capped at200');
 select pg_temp.task_check(not exists(select 1 from jsonb_array_elements(public.operations_crm_work_read('ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000001111')->'tasks') r where r->>'id'='ed350000-0000-4000-8000-000000010250'),'old bounded list genuinely omits exact late task');
 -- This exact call is intentionally undefined on the predecessor: actual red proof.
@@ -45,7 +46,21 @@ select pg_temp.task_check(not (public.operations_crm_work_read('ed350000-0000-40
 select pg_temp.task_refused($s$select public.operations_crm_work_read('ed350000-0000-4000-8000-000000000002','ed350000-0000-4000-8000-000000001111','ed350000-0000-4000-8000-000000010250')$s$,'exact actor substitution refused');
 select pg_temp.task_refused($s$select public.operations_crm_work_read('ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000002222','ed350000-0000-4000-8000-000000020003')$s$,'exact foreign expected tenant refused');
 select pg_temp.task_refused($s$select public.operations_crm_work_read('ed350000-0000-4000-8000-000000000001',null::uuid,'ed350000-0000-4000-8000-000000010250')$s$,'missing expected tenant refused');
+select pg_temp.task_refused($s$select paige_operations_read.crm_work('ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000002222','ed350000-0000-4000-8000-000000020003')$s$,'direct helper still refuses a foreign workspace');
 reset role;
+savepoint additional_task_row_policy;
+create policy qualification_restrict_one_task on public.tasks as restrictive for select to authenticated
+  using (id <> 'ed350000-0000-4000-8000-000000010250');
+set local role authenticated;
+select pg_temp.task_check(jsonb_array_length(public.operations_crm_work_read(
+  'ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000001111','ed350000-0000-4000-8000-000000010250'
+)->'tasks')=0,'a restrictive caller policy hides an otherwise eligible task through the public RPC');
+select pg_temp.task_check(jsonb_array_length(paige_operations_read.crm_work(
+  'ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000001111','ed350000-0000-4000-8000-000000010250'
+)->'tasks')=0,'the private helper independently inherits the restrictive caller policy');
+reset role;
+rollback to savepoint additional_task_row_policy;
+release savepoint additional_task_row_policy;
 update public.clients set assigned_coach_user_id=null where id='ed350000-0000-4000-8000-00000000c001';
 set local role authenticated;
 select pg_temp.task_check(jsonb_array_length(public.operations_crm_work_read('ed350000-0000-4000-8000-000000000001','ed350000-0000-4000-8000-000000001111','ed350000-0000-4000-8000-000000020001')->'tasks')=0,'assignment withdrawal applies on fresh exact read');
@@ -89,6 +104,14 @@ reset role;
 select pg_temp.task_check(has_function_privilege('authenticated','public.operations_crm_work_read(uuid,uuid,uuid)','execute'),'exact authenticated grant');
 select pg_temp.task_check(not has_function_privilege('anon','public.operations_crm_work_read(uuid,uuid,uuid)','execute'),'exact anon denied');
 select pg_temp.task_check(not has_function_privilege('service_role','public.operations_crm_work_read(uuid,uuid,uuid)','execute'),'exact service denied');
+select pg_temp.task_check(not has_function_privilege('anon','paige_operations_read.crm_work(uuid,uuid,uuid)','execute')
+  and not has_function_privilege('service_role','paige_operations_read.crm_work(uuid,uuid,uuid)','execute')
+  and not pg_has_role('authenticated','paige_operations_task_projection','MEMBER'),'only the scoped helper is callable, never its role');
+select pg_temp.task_check((select f.prosecdef and not r.rolcanlogin and not r.rolsuper and not r.rolbypassrls
+  and not pg_has_role(f.proowner,t.relowner,'USAGE') and t.relrowsecurity and 'row_security=on'=any(f.proconfig)
+  from pg_proc f join pg_roles r on r.oid=f.proowner cross join pg_class t
+  where f.oid='paige_operations_read.crm_work(uuid,uuid,uuid)'::regprocedure and t.oid='public.tasks'::regclass),
+  'the helper owner is not the source table owner and cannot bypass RLS');
 select pg_temp.task_check((select not prosecdef and pronargdefaults=0 and proconfig=array['search_path=""'] from pg_proc where oid='public.operations_crm_work_read(uuid,uuid,uuid)'::regprocedure),'required three-argument ABI stays invoker empty-search-path');
 select set_config('request.jwt.claims','{}',true);
 set local role authenticated;

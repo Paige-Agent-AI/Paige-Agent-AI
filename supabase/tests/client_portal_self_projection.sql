@@ -1,6 +1,14 @@
 -- Existing isolated database-contract job; real caller roles; synthetic data; rollback.
 BEGIN;
 SELECT no_plan();
+SELECT ok(has_column_privilege('authenticated','public.clients','id','SELECT')
+ AND has_column_privilege('authenticated','public.clients','portal_access_state','SELECT'),
+ 'tenant-filtered relationship policy columns are available to the caller');
+SELECT ok(has_column_privilege('service_role','public.clients','id','SELECT')
+ AND has_column_privilege('service_role','public.clients','tenant_id','SELECT'),
+ 'original event claimant can independently read the canonical subject identity and tenant');
+SELECT ok(NOT has_column_privilege('anon','public.clients','id','SELECT'),
+ 'anonymous callers cannot enumerate CRM contact keys');
 
 INSERT INTO auth.users(id,email,email_confirmed_at,raw_app_meta_data) VALUES
 ('e0911000-0000-0000-0000-000000000001','e09-client-a@tests.invalid',now(),'{"comms_provider_execution":"disabled"}'),
@@ -97,8 +105,17 @@ SELECT ok(NOT has_function_privilege('anon','public.client_portal_relationship_i
 SELECT ok(has_function_privilege('authenticated','public.client_portal_self_profile(uuid)','EXECUTE'),'authenticated customer can execute checked profile');
 SELECT is((SELECT count(*) FROM public.tenant_members WHERE user_id='e0911000-0000-0000-0000-000000000001'),0::bigint,'positive actor has no business staff seat');
 
--- The projection must work without exposing the underlying raw CRM or address tables.
+-- The policy metadata grants still reveal no raw rows to a pure portal customer.
+SELECT set_config('request.jwt.claims','{"sub":"e0911000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(id) FROM public.clients),0::bigint,'pure portal customer cannot enumerate raw CRM rows');
+RESET ROLE;
+SELECT set_config('request.jwt.claims','{}',true);
+
+-- The projection also works with both table and policy-column grants withdrawn.
 REVOKE SELECT ON public.clients, public.client_contact_methods FROM authenticated;
+REVOKE SELECT (id, tenant_id, linked_user_id, assigned_coach_user_id, created_by, portal_access_state)
+ ON public.clients FROM authenticated;
 SELECT ok(NOT has_function_privilege('anon','public.get_client_portal_brand()','EXECUTE'),'anonymous cannot execute customer brand reader');
 SELECT ok(NOT has_function_privilege('anon','public.get_client_portal_config()','EXECUTE'),'anonymous cannot execute customer configuration reader');
 SELECT is(pg_temp.e09_presentation('e0911000-0000-0000-0000-000000000001')->'brand'->>'tenant_id','e0921000-0000-0000-0000-000000000001','brand follows actual external relationship without raw CRM SELECT');
@@ -153,21 +170,18 @@ SELECT is(pg_temp.e09_stage_error('e0911000-0000-0000-0000-000000000001'),'P0001
 SELECT is(pg_temp.e09_profile('e0911000-0000-0000-0000-000000000001'),NULL::jsonb,'archived relationship cannot read profile');
 SELECT is(pg_temp.e09_frame('e0911000-0000-0000-0000-000000000001'),NULL::jsonb,'archived relationship has no frame');
 SELECT is(pg_temp.e09_presentation('e0911000-0000-0000-0000-000000000001'),'{"brand":null,"config":{}}'::jsonb,'archived relationship cannot resolve customer presentation');
--- Trusted fixture executor uses the existing governed lineage convention; same
--- tenant survivor and paired timestamp. Actual authenticated reads remain below.
+-- Fixture owner changes synthetic relationship state with the service claims
+-- required by the lineage guard. Real caller reads follow below.
 SELECT set_config('request.jwt.claims','{"role":"service_role"}',true);
-SET LOCAL ROLE service_role;
 SELECT set_config('app.crm_merge_lineage_write','on',true);
 UPDATE public.clients SET status='active',merged_into_contact_id='e0931000-0000-0000-0000-000000000003',merged_at=now() WHERE id='e0931000-0000-0000-0000-000000000001';
 SELECT set_config('app.crm_merge_lineage_write','off',true);
-RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
 SELECT is(pg_temp.e09_profile('e0911000-0000-0000-0000-000000000001'),NULL::jsonb,'merged relationship cannot read profile');
 SELECT is(pg_temp.e09_frame('e0911000-0000-0000-0000-000000000001'),NULL::jsonb,'merged relationship has no frame');
 SELECT is(pg_temp.e09_stage_error('e0911000-0000-0000-0000-000000000001'),'P0001','merged relationship cannot advance stage');
 SELECT is(pg_temp.e09_presentation('e0911000-0000-0000-0000-000000000001'),'{"brand":null,"config":{}}'::jsonb,'merged relationship cannot resolve customer presentation');
 SELECT set_config('request.jwt.claims','{"role":"service_role"}',true);
-SET LOCAL ROLE service_role;
 SELECT set_config('app.crm_merge_lineage_write','on',true);
 -- Turning data sharing on is customer-only (E09 Slice 6 guard): the fixture stands in for the
 -- customer's own consent write the same way the Slice 6 suites do.
@@ -175,7 +189,6 @@ SELECT set_config('paige.customer_consent_write','on',true), set_config('paige.c
 UPDATE public.clients SET merged_into_contact_id=NULL,merged_at=NULL,first_name='Updated',paige_shared_context_consent=true WHERE id='e0931000-0000-0000-0000-000000000001';
 SELECT set_config('paige.customer_consent_write','',true), set_config('paige.customer_consent_contact','',true);
 SELECT set_config('app.crm_merge_lineage_write','off',true);
-RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
 SELECT is(pg_temp.e09_profile('e0911000-0000-0000-0000-000000000001')->>'first_name','Updated','reload reads canonical updated name');
 SELECT is(pg_temp.e09_profile('e0911000-0000-0000-0000-000000000001')->>'paige_shared_context_consent','true','reload reads actual shared-context consent');

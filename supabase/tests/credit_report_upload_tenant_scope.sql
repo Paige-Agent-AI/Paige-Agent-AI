@@ -12,7 +12,7 @@
 -- ============================================================================
 BEGIN;
 
-SELECT plan(24);
+SELECT plan(36);
 
 -- Production's API-role grants are reproduced in the rebuilt database by the database-contract job
 -- (scripts/ci/reproduce-production-grants.mjs), so this proof exercises the policies as production
@@ -92,10 +92,16 @@ DO $$ BEGIN
   PERFORM set_config('cr.assignee_orphan', (SELECT count(*) FROM storage.objects WHERE bucket_id = 'credit-report-uploads' AND name LIKE '%/cr-orphan.pdf')::text, true);
 END $$;
 -- A staff member files the record, then the file.
-DO $$ BEGIN
+DO $$
+DECLARE registration_id uuid;
+BEGIN
   INSERT INTO public.credit_report_uploads (user_id, uploaded_by, file_name, file_path)
   VALUES ('a5520000-0000-0000-0000-000000000e02', 'a5520000-0000-0000-0000-0000000005a1', 'u3.pdf',
-          'a5520000-0000-0000-0000-000000000e02/cr-u3.pdf');
+          'a5520000-0000-0000-0000-000000000e02/cr-u3.pdf')
+  RETURNING id INTO registration_id;
+  IF registration_id IS NULL THEN
+    RAISE EXCEPTION 'A successful registration must return its ID';
+  END IF;
   INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
   VALUES ('credit-report-uploads', 'a5520000-0000-0000-0000-000000000e02/cr-u3.pdf', 'a5520000-0000-0000-0000-0000000005a1', '{"size":1}');
   PERFORM set_config('cr.assignee_record_then_file', 'ok', true);
@@ -227,6 +233,86 @@ SELECT throws_like($q$
   VALUES ('a5520000-0000-0000-0000-000000000e03', 'a5520000-0000-0000-0000-0000000000a1',
           'a5520000-0000-0000-0000-00000000c1e2', 'c.pdf', 'a5520000-0000-0000-0000-000000000e03/cr-c.pdf')$q$,
   'UPLOAD_CLIENT_MISMATCH:%', 'a record naming a client record must be about that client');
+
+-- The registration caller has no authority over analysis result or state.
+SELECT is((SELECT analysis_status FROM public.credit_report_uploads
+  WHERE file_path LIKE '%/cr-u3.pdf'), 'pending',
+  'scoped registration enters the canonical pending state');
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-4000-8000-0000000005a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT throws_like($q$INSERT INTO public.credit_report_uploads
+  (user_id, uploaded_by, file_name, file_path, analysis_status)
+VALUES ('a5520000-0000-4000-8000-000000000e02', 'a5520000-0000-4000-8000-0000000005a1',
+        'bad-status.pdf', 'a5520000-0000-4000-8000-000000000e02/cr-state-test.pdf', 'completed')$q$,
+  'permission denied for table credit_report_uploads%',
+  'a browser cannot register a report as already analyzed');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '', true);
+
+-- Reopen a stored report after the writer has completed analysis. The fixture
+-- deliberately puts an unmasked source number in the legacy "masked" field.
+UPDATE public.credit_report_uploads
+   SET analysis_status = 'completed',
+       analysis_result = '{"payment_history_summary":{"total_accounts":["private fixture nested summary"]},"negative_items":[{"category":"collection","amount":{"private":"nested amount"},"account_number_masked":"1234567890","creditor_name":{"private":"nested name"},"notes":"private fixture narrative"}],"positive_accounts":[{"creditor":"Fixture","balance":23,"account_number":"000011112222"}],"provider_payload":"private fixture payload"}'
+ WHERE file_name = 'u3.pdf';
+
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-000000000e02","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT analysis_status FROM public.credit_report_uploads WHERE file_name = 'u3.pdf'),
+  'completed', 'the subject reopens the stored report through the metadata list');
+SELECT is((SELECT account_count FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  2, 'the subject can read the persisted confirmation count');
+SELECT throws_ok('SELECT analysis_result FROM public.credit_report_uploads', '42501', NULL,
+  'the report subject has no direct read of the stored analysis payload');
+SELECT throws_ok('SELECT * FROM paige_credit_report_private.visible_report', '42501', NULL,
+  'the report subject cannot look up the private view directly');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-0000000005a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT ok((SELECT analysis_result#>>'{negative_items,0,account_number_masked}' = '****7890'
+                  AND analysis_result::text NOT LIKE '%1234567890%'
+                  AND analysis_result::text NOT LIKE '%000011112222%'
+                  AND analysis_result::text NOT LIKE '%private fixture%'
+                  AND analysis_result#>'{negative_items,0,amount}' = 'null'::jsonb
+                  AND analysis_result#>'{negative_items,0,creditor_name}' = 'null'::jsonb
+                  AND analysis_result#>'{payment_history_summary,total_accounts}' = 'null'::jsonb
+           FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  'the active coach sees typed structured detail and last four digits only');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  1, 'the upload tenant admin retains detail access through original row policy');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-0000000000b1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  0, 'the other tenant admin cannot open stored report details');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  0, 'an authenticated role without a subject cannot read details');
+RESET ROLE;
+SET LOCAL ROLE anon;
+SELECT throws_ok('SELECT id FROM public.credit_report_upload_details', '42501', NULL,
+  'anonymous callers cannot read the detail view');
+RESET ROLE;
+
+DELETE FROM public.coach_clients
+ WHERE coach_user_id = 'a5520000-0000-0000-0000-0000000005a1'
+   AND client_user_id = 'a5520000-0000-0000-0000-000000000e02';
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-0000000005a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  0, 'a former coach loses detail access when the assignment is removed');
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
 
 -- 24. Removing a client record detaches its uploads and keeps their tenant.
 INSERT INTO public.credit_report_uploads (user_id, uploaded_by, client_id, file_name, file_path)

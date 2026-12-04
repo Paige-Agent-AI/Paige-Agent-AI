@@ -26,7 +26,7 @@
 -- Synthetic fixtures only. Rolls back.
 -- ============================================================================
 BEGIN;
-SELECT plan(102);
+SELECT plan(104);
 
 -- ── Fixtures ────────────────────────────────────────────────────────────────────────────────
 INSERT INTO auth.users (id, aud, role, email) VALUES
@@ -355,6 +355,10 @@ SELECT set_config('request.jwt.claims', '{"sub":"c3000000-0000-4000-8000-0000000
 SET LOCAL ROLE authenticated;
 SELECT is((SELECT email FROM public.contact_readiness_rollup WHERE contact_id = 'c3000000-0000-4000-8000-000000000ce1'),
           'eve@a.tests.invalid', 'the readiness rollup shows the primary email to the workspace owner');
+SELECT is((SELECT count(*) FROM public.contact_readiness_rollup WHERE contact_id = 'c3000000-0000-4000-8000-000000000cb1'),
+          0::bigint, 'the readiness rollup preserves its foreign-workspace boundary');
+SELECT ok(NOT has_schema_privilege(current_user, 'paige_readiness_private', 'USAGE'),
+          'authenticated callers reach the readiness projection only through the public view');
 SELECT is((SELECT email || '|' || phone FROM public.lookup_client_by_account_number('CMA-8')),
           'eve@a.tests.invalid|555 010 0801', 'a lookup by account number returns the primary email and phone');
 SELECT is((SELECT client_name FROM public.start_client_impersonation('c3000000-0000-4000-8000-000000000ce2')),

@@ -17,7 +17,6 @@ interface MemoryRecord {
   content: string;
   is_active: boolean;
   created_at: string;
-  source_session_id: string | null;
 }
 
 const typeIcons: Record<string, React.ReactNode> = {
@@ -68,7 +67,7 @@ export function ClientMemoryTab({ clientUserId }: ClientMemoryTabProps) {
     setLoading(true);
     const { data, error } = await supabase
       .from("client_memory")
-      .select("*")
+      .select("id, memory_type, content, is_active, created_at")
       .eq("client_user_id", clientUserId)
       .order("created_at", { ascending: false });
 
@@ -87,7 +86,7 @@ export function ClientMemoryTab({ clientUserId }: ClientMemoryTabProps) {
       client_user_id: clientUserId,
       memory_type: "coach_note",
       content: noteContent.trim(),
-    } as any);
+    });
 
     if (error) {
       toast({ title: "Error", description: "Failed to add note.", variant: "destructive" });
@@ -102,7 +101,7 @@ export function ClientMemoryTab({ clientUserId }: ClientMemoryTabProps) {
   const handleDeactivate = async (memoryId: string) => {
     const { error } = await supabase
       .from("client_memory")
-      .update({ is_active: false } as any)
+      .update({ is_active: false })
       .eq("id", memoryId);
 
     if (error) {

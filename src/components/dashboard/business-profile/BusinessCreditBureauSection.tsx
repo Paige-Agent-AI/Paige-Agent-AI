@@ -102,7 +102,6 @@ export function BusinessCreditBureauSection({ businessId, userId, onCompletionCh
           file_path: filePath,
           file_size: file.size,
           report_type: "business",
-          analysis_status: "pending",
         });
         if (dbError) throw dbError;
 
@@ -125,8 +124,11 @@ export function BusinessCreditBureauSection({ businessId, userId, onCompletionCh
         // dashboard reflects new Paydex / Intelliscore values without a
         // full page reload.
         invalidateBuildScore();
-      } catch (err: any) {
-        toast.error("Upload failed", { description: err.message });
+      } catch (err) {
+        const description = err && typeof err === "object" && "message" in err && typeof err.message === "string"
+          ? err.message
+          : undefined;
+        toast.error("Upload failed", { description });
       } finally {
         setUploading(null);
       }

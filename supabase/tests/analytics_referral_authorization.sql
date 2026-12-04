@@ -12,7 +12,7 @@ INSERT INTO public.tenant_members(tenant_id,user_id,role,status,is_owner) VALUES
 INSERT INTO public.affiliate_profiles(id,user_id,referral_code) VALUES ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000002','TESTREF339A'),('a3390000-0000-4000-8000-000000000012','a3390000-0000-4000-8000-000000000006','TESTREF339B');
 INSERT INTO public.referral_codes(code,affiliate_id) VALUES ('TESTREF339A','a3390000-0000-4000-8000-000000000011'),('TESTREF339B','a3390000-0000-4000-8000-000000000012');
 INSERT INTO public.referral_clicks(referral_code,affiliate_id) VALUES ('TESTREF339A','a3390000-0000-4000-8000-000000000011'),('TESTREF339B','a3390000-0000-4000-8000-000000000012');
-INSERT INTO public.referral_conversions(id,affiliate_id,referral_code) VALUES ('a3390000-0000-4000-8000-000000000021','a3390000-0000-4000-8000-000000000011','TESTREF339A'),('a3390000-0000-4000-8000-000000000022','a3390000-0000-4000-8000-000000000012','TESTREF339B');
+INSERT INTO public.referral_conversions (id,affiliate_id,referral_code,referred_user_id) VALUES ('a3390000-0000-4000-8000-000000000021','a3390000-0000-4000-8000-000000000011','TESTREF339A','a3390000-0000-4000-8000-000000000001'),('a3390000-0000-4000-8000-000000000022','a3390000-0000-4000-8000-000000000012','TESTREF339B','a3390000-0000-4000-8000-000000000003');
 INSERT INTO public.commission_payments(id,affiliate_id,amount_cents) VALUES ('a3390000-0000-4000-8000-000000000031','a3390000-0000-4000-8000-000000000011',100),('a3390000-0000-4000-8000-000000000032','a3390000-0000-4000-8000-000000000012',200);
 INSERT INTO public.affiliate_applications(id,user_id,full_name,email) VALUES ('a3390000-0000-4000-8000-000000000041','a3390000-0000-4000-8000-000000000002','Test applicant','test-referral-2@example.invalid'),('a3390000-0000-4000-8000-000000000042','a3390000-0000-4000-8000-000000000006','Test applicant','test-referral-6@example.invalid');
 SELECT pg_temp.require_true((SELECT bool_and(reloptions @> ARRAY['security_invoker=true'] OR reloptions @> ARRAY['security_invoker=on']) FROM pg_class WHERE oid IN ('public.v_affiliate_stats'::regclass,'public.v_referral_funnel_daily'::regclass)),'views preserve caller authorization');
@@ -31,12 +31,12 @@ SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000049',NULL)$q$,'application decision denied 1');
 SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3390000-0000-4000-8000-000000000041','test-referral-339',NULL)$q$,'application decision denied 1');
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000042',NULL)$q$,'application decision denied 1');
-WITH changed AS (UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign conversion update denied 1') FROM changed;
-WITH changed AS (UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B' RETURNING code) SELECT pg_temp.require_true(count(*)=0,'foreign code update denied 1') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022'$q$,'foreign conversion update denied 1');
+SELECT pg_temp.require_denied($q$UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B'$q$,'foreign code update denied 1');
 SELECT pg_temp.require_denied($q$INSERT INTO public.referral_codes(code,affiliate_id) VALUES ('TESTREF339C','a3390000-0000-4000-8000-000000000012')$q$,'foreign code insert denied 1');
-WITH changed AS (UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign profile ownership update denied 1') FROM changed;
-WITH changed AS (DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign payment delete denied 1') FROM changed;
-WITH changed AS (UPDATE public.affiliate_commission_tiers SET display_name='Test changed' WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 1') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012'$q$,'foreign profile ownership update denied 1');
+SELECT pg_temp.require_denied($q$DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032'$q$,'foreign payment delete denied 1');
+WITH changed AS (UPDATE public.affiliate_commission_tiers SET commission_rate=0.80 WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 1') FROM changed;
 SELECT pg_temp.require_denied($q$INSERT INTO public.commission_payments(affiliate_id,amount_cents) VALUES ('a3390000-0000-4000-8000-000000000012',1)$q$,'payment insert denied 1');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{"sub":"a3390000-0000-4000-8000-000000000002","role":"authenticated"}',true);SET LOCAL ROLE authenticated;
@@ -48,17 +48,23 @@ SELECT pg_temp.require_true((SELECT count(*) FROM public.referral_clicks WHERE r
 SELECT pg_temp.require_true((SELECT count(*) FROM public.referral_conversions WHERE affiliate_id IN ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000012'))=1,'scoped referral_conversions caller 2');
 SELECT pg_temp.require_true((SELECT count(*) FROM public.commission_payments WHERE affiliate_id IN ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000012'))=1,'scoped commission_payments caller 2');
 SELECT pg_temp.require_true((SELECT count(*) FROM public.v_affiliate_stats WHERE affiliate_id IN ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000012'))=1,'view scoped caller 2');
+SELECT pg_temp.require_true((SELECT signups FROM public.v_affiliate_stats WHERE affiliate_id='a3390000-0000-4000-8000-000000000011')=1,'affiliate signup count retained');
+SELECT pg_temp.require_denied($q$SELECT referred_user_id FROM public.referral_conversions$q$,'referred person identity denied');
+SELECT pg_temp.require_denied($q$SELECT stripe_customer_id, stripe_subscription_id FROM public.referral_conversions$q$,'billing provider identities denied');
+SELECT pg_temp.require_denied($q$SELECT notes FROM public.affiliate_commission_tiers$q$,'internal commission tier notes denied');
+SELECT pg_temp.require_denied($q$SELECT paige_affiliate_read.signup_count(NULL, current_date)$q$,'private signup function invocation denied');
+WITH changed AS (UPDATE public.commission_payments SET amount_cents=201 WHERE id='a3390000-0000-4000-8000-000000000031' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'affiliate payout correction denied even on own row') FROM changed;
 SELECT pg_temp.require_true((SELECT count(*) FROM public.affiliate_commission_tiers WHERE id='a3390000-0000-4000-8000-000000000060')=1,'authenticated tier read retained 2');
 SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3390000-0000-4000-8000-000000000049',NULL,NULL)$q$,'application decision denied 2');
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000049',NULL)$q$,'application decision denied 2');
 SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3390000-0000-4000-8000-000000000041',NULL,NULL)$q$,'application decision denied 2');
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000042',NULL)$q$,'application decision denied 2');
-WITH changed AS (UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign conversion update denied 2') FROM changed;
-WITH changed AS (UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B' RETURNING code) SELECT pg_temp.require_true(count(*)=0,'foreign code update denied 2') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022'$q$,'foreign conversion update denied 2');
+SELECT pg_temp.require_denied($q$UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B'$q$,'foreign code update denied 2');
 SELECT pg_temp.require_denied($q$INSERT INTO public.referral_codes(code,affiliate_id) VALUES ('TESTREF339C','a3390000-0000-4000-8000-000000000012')$q$,'foreign code insert denied 2');
-WITH changed AS (UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign profile ownership update denied 2') FROM changed;
-WITH changed AS (DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign payment delete denied 2') FROM changed;
-WITH changed AS (UPDATE public.affiliate_commission_tiers SET display_name='Test changed' WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 2') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012'$q$,'foreign profile ownership update denied 2');
+SELECT pg_temp.require_denied($q$DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032'$q$,'foreign payment delete denied 2');
+WITH changed AS (UPDATE public.affiliate_commission_tiers SET commission_rate=0.80 WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 2') FROM changed;
 SELECT pg_temp.require_denied($q$INSERT INTO public.commission_payments(affiliate_id,amount_cents) VALUES ('a3390000-0000-4000-8000-000000000012',1)$q$,'payment insert denied 2');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{"sub":"a3390000-0000-4000-8000-000000000003","role":"authenticated"}',true);SET LOCAL ROLE authenticated;
@@ -75,12 +81,12 @@ SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000049',NULL)$q$,'application decision denied 3');
 SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3390000-0000-4000-8000-000000000041',NULL,NULL)$q$,'application decision denied 3');
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000042',NULL)$q$,'application decision denied 3');
-WITH changed AS (UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign conversion update denied 3') FROM changed;
-WITH changed AS (UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B' RETURNING code) SELECT pg_temp.require_true(count(*)=0,'foreign code update denied 3') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022'$q$,'foreign conversion update denied 3');
+SELECT pg_temp.require_denied($q$UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B'$q$,'foreign code update denied 3');
 SELECT pg_temp.require_denied($q$INSERT INTO public.referral_codes(code,affiliate_id) VALUES ('TESTREF339C','a3390000-0000-4000-8000-000000000012')$q$,'foreign code insert denied 3');
-WITH changed AS (UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign profile ownership update denied 3') FROM changed;
-WITH changed AS (DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign payment delete denied 3') FROM changed;
-WITH changed AS (UPDATE public.affiliate_commission_tiers SET display_name='Test changed' WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 3') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012'$q$,'foreign profile ownership update denied 3');
+SELECT pg_temp.require_denied($q$DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032'$q$,'foreign payment delete denied 3');
+WITH changed AS (UPDATE public.affiliate_commission_tiers SET commission_rate=0.80 WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 3') FROM changed;
 SELECT pg_temp.require_denied($q$INSERT INTO public.commission_payments(affiliate_id,amount_cents) VALUES ('a3390000-0000-4000-8000-000000000012',1)$q$,'payment insert denied 3');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{"sub":"a3390000-0000-4000-8000-000000000004","role":"authenticated"}',true);SET LOCAL ROLE authenticated;
@@ -97,12 +103,12 @@ SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000049',NULL)$q$,'application decision denied 4');
 SELECT pg_temp.require_denied($q$SELECT public.approve_affiliate_application('a3390000-0000-4000-8000-000000000041',NULL,NULL)$q$,'application decision denied 4');
 SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000042',NULL)$q$,'application decision denied 4');
-WITH changed AS (UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign conversion update denied 4') FROM changed;
-WITH changed AS (UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B' RETURNING code) SELECT pg_temp.require_true(count(*)=0,'foreign code update denied 4') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022'$q$,'foreign conversion update denied 4');
+SELECT pg_temp.require_denied($q$UPDATE public.referral_codes SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE code='TESTREF339B'$q$,'foreign code update denied 4');
 SELECT pg_temp.require_denied($q$INSERT INTO public.referral_codes(code,affiliate_id) VALUES ('TESTREF339C','a3390000-0000-4000-8000-000000000012')$q$,'foreign code insert denied 4');
-WITH changed AS (UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign profile ownership update denied 4') FROM changed;
-WITH changed AS (DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'foreign payment delete denied 4') FROM changed;
-WITH changed AS (UPDATE public.affiliate_commission_tiers SET display_name='Test changed' WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 4') FROM changed;
+SELECT pg_temp.require_denied($q$UPDATE public.affiliate_profiles SET user_id='a3390000-0000-4000-8000-000000000003' WHERE id='a3390000-0000-4000-8000-000000000012'$q$,'foreign profile ownership update denied 4');
+SELECT pg_temp.require_denied($q$DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032'$q$,'foreign payment delete denied 4');
+WITH changed AS (UPDATE public.affiliate_commission_tiers SET commission_rate=0.80 WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=0,'tier write denied 4') FROM changed;
 SELECT pg_temp.require_denied($q$INSERT INTO public.commission_payments(affiliate_id,amount_cents) VALUES ('a3390000-0000-4000-8000-000000000012',1)$q$,'payment insert denied 4');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{"sub":"a3390000-0000-4000-8000-000000000005","role":"authenticated"}',true);SET LOCAL ROLE authenticated;
@@ -114,6 +120,7 @@ SELECT pg_temp.require_true((SELECT count(*) FROM public.referral_clicks WHERE r
 SELECT pg_temp.require_true((SELECT count(*) FROM public.referral_conversions WHERE affiliate_id IN ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000012'))=2,'scoped referral_conversions caller 5');
 SELECT pg_temp.require_true((SELECT count(*) FROM public.commission_payments WHERE affiliate_id IN ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000012'))=2,'scoped commission_payments caller 5');
 SELECT pg_temp.require_true((SELECT count(*) FROM public.v_affiliate_stats WHERE affiliate_id IN ('a3390000-0000-4000-8000-000000000011','a3390000-0000-4000-8000-000000000012'))=2,'view scoped caller 5');
+SELECT pg_temp.require_true((SELECT signups FROM public.v_referral_funnel_daily WHERE day = current_date)>=2,'owner funnel includes both referred people');
 SELECT pg_temp.require_true((SELECT count(*) FROM public.affiliate_commission_tiers WHERE id='a3390000-0000-4000-8000-000000000060')=1,'authenticated tier read retained 5');
 RESET ROLE;
 DELETE FROM public.tenant_members WHERE tenant_id='a3390000-0000-4000-8000-000000000051' AND user_id='a3390000-0000-4000-8000-000000000001';
@@ -125,11 +132,31 @@ SELECT pg_temp.require_denied($q$SELECT public.reject_affiliate_application('a33
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{"sub":"a3390000-0000-4000-8000-000000000005","role":"authenticated"}',true);SET LOCAL ROLE authenticated;
 WITH changed AS (UPDATE public.commission_payments SET amount_cents=201 WHERE id='a3390000-0000-4000-8000-000000000032' RETURNING id) SELECT pg_temp.require_true(count(*)=1,'owner fleet write retained') FROM changed;
+INSERT INTO public.commission_payments(affiliate_id,amount_cents,status,paid_at,period_start,period_end,notes)
+VALUES ('a3390000-0000-4000-8000-000000000012',301,'paid',now(),current_date,current_date,'Synthetic owner payout');
+SELECT pg_temp.require_true((SELECT count(*) FROM public.commission_payments WHERE affiliate_id='a3390000-0000-4000-8000-000000000012' AND amount_cents=301 AND status='paid')=1,'owner can record and reopen payout');
+-- The owner can administer payouts and tiers, while unrelated raw mutations stay closed.
+WITH changed AS (UPDATE public.affiliate_commission_tiers SET commission_rate=0.30 WHERE tier_key='test-referral-339' RETURNING id) SELECT pg_temp.require_true(count(*)=1,'owner tier update retained') FROM changed;
+SELECT pg_temp.require_denied($q$SELECT ip_hash FROM public.referral_clicks$q$,'raw click fingerprint denied to owner');
+SELECT pg_temp.require_denied($q$UPDATE public.referral_conversions SET affiliate_id='a3390000-0000-4000-8000-000000000011' WHERE id='a3390000-0000-4000-8000-000000000022'$q$,'owner raw conversion reassignment denied');
+SELECT pg_temp.require_denied($q$DELETE FROM public.commission_payments WHERE id='a3390000-0000-4000-8000-000000000032'$q$,'owner raw payment deletion denied');
 SELECT public.approve_affiliate_application('a3390000-0000-4000-8000-000000000041',NULL,NULL);
 SELECT public.reject_affiliate_application('a3390000-0000-4000-8000-000000000042',NULL);
 RESET ROLE;
 SELECT pg_temp.require_true((SELECT status='approved' AND reviewed_by='a3390000-0000-4000-8000-000000000005' FROM public.affiliate_applications WHERE id='a3390000-0000-4000-8000-000000000041'),'owner approval persisted');
 SELECT pg_temp.require_true((SELECT status='rejected' AND reviewed_by='a3390000-0000-4000-8000-000000000005' FROM public.affiliate_applications WHERE id='a3390000-0000-4000-8000-000000000042'),'owner rejection persisted');
+
+-- A repeated conversion must count once for that affiliate, while the same
+-- daily funnel excludes the other affiliate's distinct referred person.
+INSERT INTO public.referral_conversions (id,affiliate_id,referral_code,referred_user_id)
+VALUES ('a3390000-0000-4000-8000-000000000023','a3390000-0000-4000-8000-000000000011',
+        'TESTREF339A','a3390000-0000-4000-8000-000000000001');
+SELECT set_config('request.jwt.claims','{"sub":"a3390000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.require_true((SELECT signups FROM public.v_affiliate_stats WHERE affiliate_id='a3390000-0000-4000-8000-000000000011')=1,'affiliate rollup counts the same person once');
+SELECT pg_temp.require_true((SELECT signups FROM public.v_referral_funnel_daily WHERE day=current_date)=1,'affiliate funnel counts distinct own signups only');
+RESET ROLE;
+
 -- Production permits exactly one owner and rejects removing it; preserve both guards.
 SELECT set_config('request.jwt.claims','{"role":"service_role"}',true);
 SELECT pg_temp.require_denied($q$DELETE FROM public.user_roles WHERE user_id='a3390000-0000-4000-8000-000000000005' AND role='super_admin'$q$,'last owner removal denied');

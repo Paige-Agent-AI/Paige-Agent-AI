@@ -272,38 +272,82 @@ describe("the table underneath — a guarded function is not a boundary on its o
 
     // The two keys are NOT the same predicate, and conflating them is a mistake I made and caught
     // by mutation: `if: false` DISABLES, while `continue-on-error: false` is the harmless default.
-    //   · any `if:` at all makes the thing conditional — a line walk cannot evaluate the expression,
-    //     so it refuses to guess which way it resolves;
+    //   · an `if:` makes the thing conditional. The single native prerequisite below is
+    //     recognized only with its required earlier baseline step in the same job;
     //   · `continue-on-error:` disables only when it is not explicitly false, which covers a bare
     //     `true`, a quoted `"true"`, and a `${{ … }}` expression that cannot be evaluated here.
     const disables = (line: string) => {
-      const m = /^\s*(if|continue-on-error):\s*(.*)$/.exec(line);
+      const m = /^\s*["']?(if|continue-on-error)["']?\s*:\s*(.*)$/.exec(line);
       if (!m) return false;
       if (m[1] === "if") return true;
       return !/^(false|'false'|"false")\s*$/.test(m[2].trim());
     };
 
+    const nativeGuard = "if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}";
+    const nativeBaselineCommands = [
+      "set -euo pipefail",
+      'baseline="$RUNNER_TEMP/source-baseline"',
+      'mkdir -p "$baseline"',
+      "psql -X -Aqt -v ON_ERROR_STOP=1 postgresql://postgres:postgres@127.0.0.1:54322/postgres \\",
+      "-c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version' \\",
+      '> "$baseline/recorded_versions.txt"',
+      'test -s "$baseline/recorded_versions.txt"',
+      'supabase db dump --local -f "$baseline/baseline_schema.sql"',
+      'supabase db dump --local --schema public -f "$baseline/baseline_public_acl.sql"',
+      'test -s "$baseline/baseline_schema.sql"',
+      'test -s "$baseline/baseline_public_acl.sql"',
+    ];
+    const stepHeader = /^ {6}- /;
+    const hasRequiredNativeBaseline = (precedingJobLines: string[]) => {
+      const ids = precedingJobLines
+        .map((line, index) => /^ {8}id: native_source_baseline\s*$/.test(line) ? index : -1)
+        .filter((index) => index >= 0);
+      if (ids.length !== 1) return false;
+      const idAt = ids[0];
+      const beforeId = precedingJobLines.slice(0, idAt + 1);
+      const start = beforeId.map((line) => stepHeader.test(line)).lastIndexOf(true);
+      if (start < 0) return false;
+      const afterId = precedingJobLines.slice(idAt + 1);
+      const next = afterId.findIndex((line) => stepHeader.test(line));
+      const step = [...beforeId.slice(start), ...afterId.slice(0, next < 0 ? undefined : next)];
+      const runAt = step.findIndex((line) => /^ {8}run: \|\s*$/.test(line));
+      if (runAt < 0 || step.some((line) => disables(line.replace(/^\s*- /, " ")))) return false;
+      const commands = step.slice(runAt + 1).map((line) => line.trim()).filter(Boolean);
+      return commands.length === nativeBaselineCommands.length
+        && commands.every((command, index) => command === nativeBaselineCommands[index]);
+    };
+
     let job: string | null = null;
+    let jobAt = -1;
     let owner: string | null = null;
     let ownerStepDisabled = false;
+    let ownerHasNativeBaseline = false;
     const conditionalJobs = new Set<string>();
     let inOwnerStep = false;
-    for (const line of live.slice(jobsAt + 1)) {
+    for (const [offset, line] of live.slice(jobsAt + 1).entries()) {
+      const lineAt = jobsAt + 1 + offset;
       if (line.trim() === "") continue;
       if (!line.startsWith(" ")) break; // left the jobs block entirely
       const named = /^ {2}["']?([A-Za-z0-9_-]+)["']?:\s*$/.exec(line);
-      if (named) { job = named[1]; inOwnerStep = false; continue; }
+      if (named) { job = named[1]; jobAt = lineAt; inOwnerStep = false; continue; }
       // Job-level options sit at four spaces. A job switched off takes every step with it.
       if (job && /^ {4}\S/.test(line) && disables(line)) conditionalJobs.add(job);
       // Reset on each occurrence: two steps carrying the same run line, the first disabled and the
       // second live, otherwise leaves the flag set from the first — a false positive. It fails
       // CLOSED, so it was safe, but a guard that cries wolf gets disabled by the next person.
-      if (job && line.trim() === RUN) { owner = job; inOwnerStep = true; ownerStepDisabled = false; continue; }
+      if (job && stepHeader.test(line) && line.trim() === RUN) {
+        owner = job;
+        inOwnerStep = true;
+        ownerStepDisabled = false;
+        ownerHasNativeBaseline = job === "database-contract"
+          && hasRequiredNativeBaseline(live.slice(jobAt + 1, lineAt));
+        continue;
+      }
       if (inOwnerStep) {
         // Still inside the step that carries the proof? A sibling `- ` at the same indent ends it.
-        if (/^ {6}- /.test(line)) { inOwnerStep = false; continue; }
+        if (stepHeader.test(line)) { inOwnerStep = false; continue; }
         if (/^ {4}\S/.test(line)) { inOwnerStep = false; continue; }
-        if (disables(line)) ownerStepDisabled = true;
+        if (disables(line) && !(ownerHasNativeBaseline && line.trim() === nativeGuard)) ownerStepDisabled = true;
       }
     }
 

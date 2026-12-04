@@ -12,11 +12,9 @@
 -- ============================================================================
 BEGIN;
 
-SELECT plan(12);
+SELECT plan(19);
 
--- Production's API-role grants are reproduced in the rebuilt database by the database-contract job
--- (scripts/ci/reproduce-production-grants.mjs), so this proof exercises the policies as production
--- would, with no grants of its own.
+-- Exercise the authenticated API role and source-declared grants with the original RLS policies.
 
 DO $$
 DECLARE
@@ -27,11 +25,12 @@ DECLARE
   _ca uuid := 'a5510000-0000-0000-0000-0000000000c1';  -- member of A, assigned to Y in A
   _x uuid := 'a5510000-0000-0000-0000-000000000e01';   -- member of A and of B
   _y uuid := 'a5510000-0000-0000-0000-000000000e02';   -- member of A and of B, and a client in A
+  _customer uuid := 'a5510000-0000-0000-0000-000000000e03';
 BEGIN
   INSERT INTO auth.users (id, email) VALUES
     (_sa, 'cm-member-a@example.test'), (_ab, 'cm-admin-b@example.test'),
     (_ca, 'cm-assignee-a@example.test'), (_x, 'cm-person-x@example.test'),
-    (_y, 'cm-person-y@example.test');
+    (_y, 'cm-person-y@example.test'), (_customer, 'cm-portal-customer@example.test');
   INSERT INTO public.tenants (id, slug, name, status, account_type, account_number_prefix, features) VALUES
     (_a, 'cm-scope-a', 'CM Scope A', 'active', 'standalone', 'CMA', '{}'),
     (_b, 'cm-scope-b', 'CM Scope B', 'active', 'standalone', 'CMB', '{}');
@@ -46,7 +45,8 @@ BEGIN
     (_sa, _a), (_ab, _b), (_ca, _a), (_x, _a), (_y, _b)
   ON CONFLICT (user_id) DO UPDATE SET active_tenant_id = EXCLUDED.active_tenant_id;
   INSERT INTO public.clients (id, tenant_id, created_by, first_name, last_name, account_number, linked_user_id) VALUES
-    ('a5510000-0000-0000-0000-00000000c1e1', _a, _ca, 'Y', 'Client', 'CMY-1', _y);
+    ('a5510000-0000-0000-0000-00000000c1e1', _a, _ca, 'Y', 'Client', 'CMY-1', _y),
+    ('a5510000-0000-0000-0000-00000000c1e2', _a, _ca, 'Portal', 'Customer', 'CMY-2', _customer);
   INSERT INTO public.coach_clients (tenant_id, coach_user_id, client_user_id, status) VALUES
     (_a, _ca, _y, 'active');
 END $$;
@@ -61,7 +61,9 @@ INSERT INTO public.client_memory (client_user_id, memory_type, content)         
 VALUES ('a5510000-0000-0000-0000-000000000e02', 'coach_note', 'cm-r2');
 SELECT set_config('request.jwt.claims', '', true);
 INSERT INTO public.client_memory (client_user_id, client_id, memory_type, content)      -- R3: Y, in A
-VALUES ('a5510000-0000-0000-0000-000000000e02', 'a5510000-0000-0000-0000-00000000c1e1', 'coach_note', 'cm-r3');
+VALUES
+  ('a5510000-0000-0000-0000-000000000e02', 'a5510000-0000-0000-0000-00000000c1e1', 'coach_note', 'cm-r3'),
+  ('a5510000-0000-0000-0000-000000000e03', 'a5510000-0000-0000-0000-00000000c1e2', 'coach_note', 'cm-portal-only');
 
 -- Counts are read as each person, stored, then asserted after RESET ROLE.
 SELECT set_config('request.jwt.claims', '{"sub":"a5510000-0000-0000-0000-0000000000b1","role":"authenticated"}', true);
@@ -80,6 +82,43 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 SELECT set_config('request.jwt.claims', '', true);
+
+-- A person who is both a workspace member and a client of another business
+-- can read their own memory in the workspace they explicitly selected.
+SELECT set_config('request.jwt.claims', '{"sub":"a5510000-0000-0000-0000-000000000e02","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.client_memory WHERE content = 'cm-r2'), 1,
+  'a member can read their own memory in the selected workspace');
+SELECT is((SELECT count(*)::int FROM public.client_memory WHERE content = 'cm-r3'), 0,
+  'the subject policy cannot reach their own record in a different workspace');
+SELECT throws_ok($q$SELECT metadata FROM public.client_memory$q$,
+  '42501', NULL, 'the browser projection excludes stored memory metadata');
+SELECT throws_ok($q$
+  SELECT public.agency_can_manage_child('a5510000-0000-0000-0000-00000000000a', auth.uid())$q$,
+  '42501', NULL, 'the agency helper with an explicit actor remains private');
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"sub":"a5510000-0000-0000-0000-0000000005a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.client_memory WHERE content = 'cm-r3'), 0,
+  'workspace membership without assignment cannot read another subject''s memory');
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"sub":"a5510000-0000-0000-0000-000000000e03","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.client_memory WHERE content = 'cm-portal-only'), 0,
+  'a linked customer without staff authority cannot read the staff memory surface');
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+
+UPDATE public.profiles SET active_tenant_id = NULL
+ WHERE user_id = 'a5510000-0000-0000-0000-000000000e02';
+SELECT set_config('request.jwt.claims', '{"sub":"a5510000-0000-0000-0000-000000000e02","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.client_memory WHERE content IN ('cm-r2', 'cm-r3')), 0,
+  'the workspace fallback does not grant direct memory reads without an explicit selection');
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.profiles SET active_tenant_id = 'a5510000-0000-0000-0000-00000000000b'
+ WHERE user_id = 'a5510000-0000-0000-0000-000000000e02';
 
 -- 1–2. A tenant's admin, who also holds a global admin role, sees their own tenant's memory and
 --      not another tenant's, even about a person who belongs to both.

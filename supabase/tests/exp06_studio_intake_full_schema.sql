@@ -275,8 +275,10 @@ DECLARE f e06it_fixture; token text; reply jsonb; saved_result jsonb; original_r
 BEGIN
  SELECT * INTO f FROM e06it_fixture;
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_existing;
+ RESET ROLE;
  SELECT to_jsonb(s)-'contact_tags_result' INTO original_row FROM public.growth_form_submissions s WHERE id=f.sub_applied;
  SELECT count(*) INTO count_before FROM public.audit_logs WHERE entity='client' AND action='update_contact' AND entity_id=f.contact_existing;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_apply_submission_contact_tags(f.sub_applied,1,f.automation_a,f.contact_existing,f.actor_b,token,ARRAY['Campaign','North']);
  PERFORM pg_temp.e06it_assert(reply->>'code'='not_allowed','service actor hint cannot substitute a foreign operator');
  reply:=public.growth_apply_submission_contact_tags(f.sub_applied,1,f.automation_a,f.contact_existing,f.actor_a,token,ARRAY['Different']);
@@ -285,9 +287,11 @@ BEGIN
  PERFORM pg_temp.e06it_assert(reply->>'code'='source_changed','foreign/unpinned contact cannot redirect the original submission');
  reply:=public.growth_apply_submission_contact_tags(f.sub_applied,1,gen_random_uuid(),f.contact_existing,f.actor_a,token,ARRAY['Campaign','North']);
  PERFORM pg_temp.e06it_assert(reply->>'code'='source_changed','unknown automation cannot replace the original route');
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert((SELECT contact_tags_result IS NULL FROM public.growth_form_submissions WHERE id=f.sub_applied)
   AND (SELECT count(*)=count_before FROM public.audit_logs WHERE entity='client' AND action='update_contact' AND entity_id=f.contact_existing),
   'all pre-effect binding refusals leave causal field and original tag audit unchanged');
+ SET LOCAL ROLE service_role;
  reply:=public.growth_apply_submission_contact_tags(f.sub_applied,1,f.automation_a,f.contact_existing,f.actor_a,token,ARRAY['Campaign','North']);
  saved_result:=reply->'result';
  INSERT INTO e06it_results VALUES('applied',saved_result);
@@ -298,6 +302,7 @@ BEGIN
   AND saved_result->>'automation_id'=f.automation_a::text AND saved_result->>'operator_user_id'=f.actor_a::text
   AND saved_result->'future_tags'='["Campaign","North"]' AND saved_result->>'config_digest'=encode(sha256(convert_to('["Campaign", "North"]','UTF8')),'hex'),
   'first native operation records exact original source/config/operator and verbatim native timestamp');
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert((SELECT tags=ARRAY['Legacy','Legacy','Campaign','North'] FROM public.clients WHERE id=f.contact_existing)
   AND (SELECT to_jsonb(s)-'contact_tags_result'=original_row AND contact_tags_result=saved_result FROM public.growth_form_submissions s WHERE id=f.sub_applied),
   'full existing array order and multiplicity survive; only missing requested tag appends and unrelated lifecycle fields stay exact');
@@ -306,6 +311,7 @@ BEGIN
    AND user_id=f.actor_a AND entity='client' AND action='update_contact' AND entity_id=f.contact_existing
    AND data=jsonb_build_object('tenant_id',f.tenant_a,'fields',jsonb_build_array('tags'),'channel','api')),
   'causal UUID identifies exactly one real unchanged native tags-only audit, not a latest unrelated audit');
+ SET LOCAL ROLE service_role;
  -- Original processor conditional pin: an unpinned source refuses first; only
  -- the real same claim/state/attempt/NULL update grants its actual contact link.
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_new;
@@ -318,34 +324,44 @@ BEGIN
  -- Discard the successful statement answer, then recover ONLY its causal state.
  PERFORM public.growth_apply_submission_contact_tags(f.sub_new,1,f.automation_a,f.contact_new,f.actor_a,token,ARRAY['Campaign','North']);
  reply:=public.growth_submission_contact_tags_state(f.sub_new,f.contact_new,f.automation_a);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply#>>'{result,outcome}'='applied'
   AND reply->'replayed'='true'
   AND (SELECT tags=ARRAY['Campaign','North'] FROM public.clients WHERE id=f.contact_new),
   'discarded new-contact statement ACK recovers only its actual pinned source result and configured tags');
+ SET LOCAL ROLE service_role;
  -- Current presence is NOT called a mutation: native no-change has a real
  -- original causal record, an explicitly NULL audit, and unchanged version.
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_nochange;
+ RESET ROLE;
  SELECT count(*) INTO count_before FROM public.audit_logs WHERE entity='client' AND action='update_contact' AND entity_id=f.contact_nochange;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_apply_submission_contact_tags(f.sub_nochange,1,f.automation_a,f.contact_nochange,f.actor_a,token,ARRAY['Campaign','North']);
  INSERT INTO e06it_results VALUES('no_change',reply->'result');
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply#>>'{result,outcome}'='no_change' AND reply#>'{result,audit_id}'='null'::jsonb
   AND reply#>>'{result,source_updated_at}'=token AND reply#>>'{result,saved_updated_at}'=token
   AND (SELECT tags=ARRAY['Legacy','Legacy','Campaign','North'] FROM public.clients WHERE id=f.contact_nochange)
   AND (SELECT count(*)=count_before FROM public.audit_logs WHERE entity='client' AND action='update_contact' AND entity_id=f.contact_nochange),
   'already-contained requested tags preserve duplicate legacy values and invent no mutation or audit');
+ SET LOCAL ROLE service_role;
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_existing;
  reply:=public.growth_apply_submission_contact_tags(f.sub_legacy,1,NULL,f.contact_existing,f.actor_a,token,ARRAY['Legacy plus']);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply#>>'{result,outcome}'='applied' AND reply#>'{result,automation_id}'='null'::jsonb
   AND NOT EXISTS(SELECT 1 FROM public.growth_submission_dispatches WHERE submission_id=f.sub_legacy),
   'legacy NULL automation owns the same original submission result without any invented dispatch row');
  SELECT future_tags INTO widest FROM public.growth_forms WHERE id=f.form_wide;
+ SET LOCAL ROLE service_role;
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_wide;
  reply:=public.growth_apply_submission_contact_tags(f.sub_wide,1,NULL,f.contact_wide,f.actor_a,token,widest);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply#>>'{result,outcome}'='applied'
   AND (SELECT tags=widest FROM public.clients WHERE id=f.contact_wide)
   AND (SELECT count(*)=13 FROM jsonb_object_keys(reply->'result'))
   AND octet_length((reply->'result')::text)>16384 AND octet_length((reply->'result')::text)<=32768,
   'bounded causal capture admits the entire valid fifty-by-eighty Unicode contract, including JSON above sixteen KiB');
+ SET LOCAL ROLE service_role;
 END $apply_and_binding$;
 RESET ROLE;
 
@@ -358,19 +374,25 @@ DECLARE f e06it_fixture; reply jsonb; prior jsonb; sub_storage text; client_stor
 BEGIN
  SELECT * INTO f FROM e06it_fixture;
  SELECT result INTO prior FROM e06it_results WHERE label='applied';
+ RESET ROLE;
  SELECT ctid::text INTO sub_storage FROM public.growth_form_submissions WHERE id=f.sub_applied;
  SELECT ctid::text INTO client_storage FROM public.clients WHERE id=f.contact_existing;
  SELECT count(*) INTO audits FROM public.audit_logs WHERE entity_id=f.contact_existing;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_submission_contact_tags_state(f.sub_applied,f.contact_existing,f.automation_a);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply->'result'=prior AND reply->'replayed'='true'
   AND (SELECT ctid::text=sub_storage FROM public.growth_form_submissions WHERE id=f.sub_applied)
   AND (SELECT ctid::text=client_storage FROM public.clients WHERE id=f.contact_existing)
   AND (SELECT count(*)=audits FROM public.audit_logs WHERE entity_id=f.contact_existing),
   'same-source status returns the actual prior causal result with no row version, contact or audit write');
+ SET LOCAL ROLE service_role;
  reply:=public.growth_submission_contact_tags_state(f.sub_stale,f.contact_existing,f.automation_a);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply->>'code'='unknown'
   AND (SELECT contact_tags_result IS NULL FROM public.growth_form_submissions WHERE id=f.sub_stale),
   'absent result stays UNKNOWN; read does not fill it or grant a fresh write');
+ SET LOCAL ROLE service_role;
  reply:=public.growth_submission_contact_tags_state(f.sub_applied,f.contact_b,f.automation_a);
  PERFORM pg_temp.e06it_assert(reply->>'code'='source_changed','status refuses a foreign contact binding');
  reply:=public.growth_submission_contact_tags_state(f.sub_applied,f.contact_existing,NULL);
@@ -381,7 +403,9 @@ DO $first_effect_negatives$
 DECLARE f e06it_fixture; token text; micro_token text; actual_version timestamptz; other_version timestamptz; reply jsonb; original_contact jsonb; original_config jsonb; audits bigint;
 BEGIN
  SELECT * INTO f FROM e06it_fixture;
+ RESET ROLE;
  SELECT updated_at,to_jsonb(c) INTO actual_version,original_contact FROM public.clients c WHERE id=f.contact_existing;
+ SET LOCAL ROLE service_role;
  -- Deterministic exact-microsecond CAS: same millisecond, different timestamp.
  other_version:=actual_version+CASE WHEN mod(extract(microseconds FROM actual_version)::bigint,1000)=999
   THEN -interval '1 microsecond' ELSE interval '1 microsecond' END;
@@ -392,19 +416,28 @@ BEGIN
   f.sub_stale,f.automation_a,f.contact_existing,f.actor_a,micro_token),'PT409','original native CAS refuses a one-microsecond version mismatch');
  reply:=public.growth_apply_submission_contact_tags(f.sub_badclaim,2,f.automation_a,f.contact_existing,f.actor_a,token,ARRAY['Campaign','North']);
  PERFORM pg_temp.e06it_assert(reply->>'code'='source_changed','wrong current claim attempt never authorizes first tag effect');
+ RESET ROLE;
  UPDATE public.growth_form_submissions SET claimed_at=clock_timestamp()-interval '6 minutes' WHERE id=f.sub_badclaim;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_apply_submission_contact_tags(f.sub_badclaim,1,f.automation_a,f.contact_existing,f.actor_a,token,ARRAY['Campaign','North']);
  PERFORM pg_temp.e06it_assert(reply->>'code'='source_changed','expired original claim never authorizes first tag effect');
+ RESET ROLE;
  SELECT config_json INTO original_config FROM public.growth_form_automations WHERE id=f.automation_a;
  UPDATE public.growth_form_automations SET config_json=jsonb_set(config_json,'{future_tags}','["Drift"]') WHERE id=f.automation_a;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_apply_submission_contact_tags(f.sub_forgery,1,f.automation_a,f.contact_existing,f.actor_a,token,ARRAY['Campaign','North']);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply->>'code'='config_changed'
   AND (SELECT contact_tags_result IS NULL FROM public.growth_form_submissions WHERE id=f.sub_forgery),
   'native form/route mirror drift cannot become authority even with matching caller expected tags');
  UPDATE public.growth_form_automations SET config_json=original_config WHERE id=f.automation_a;
+ SET LOCAL ROLE service_role;
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_overflow;
+ RESET ROLE;
  SELECT count(*) INTO audits FROM public.audit_logs WHERE entity_id=f.contact_overflow;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_apply_submission_contact_tags(f.sub_overflow,1,f.automation_a,f.contact_overflow,f.actor_a,token,ARRAY['Campaign','North']);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply->>'code'='invalid'
   AND (SELECT cardinality(tags)=50 FROM public.clients WHERE id=f.contact_overflow)
   AND (SELECT contact_tags_result IS NULL FROM public.growth_form_submissions WHERE id=f.sub_overflow)
@@ -413,28 +446,32 @@ BEGIN
  PERFORM pg_temp.e06it_assert((SELECT to_jsonb(c)=original_contact FROM public.clients c WHERE id=f.contact_existing)
   AND (SELECT contact_tags_result IS NULL FROM public.growth_form_submissions WHERE id=f.sub_stale),
   'stale/claim refusals do not mutate the source contact or manufacture a causal result');
+ SET LOCAL ROLE service_role;
 END $first_effect_negatives$;
 RESET ROLE;
 
 -- Caller SAVEPOINT rollback is actual PostgreSQL rollback, with original
 -- functions/triggers. It is not a transport, crash or durable commit simulation.
 SELECT pg_temp.e06it_server();
-SET LOCAL ROLE service_role;
+-- Compare rollback effects as the fixture owner. Execute every service call as service_role.
 INSERT INTO e06it_results(label,result)
  SELECT 'rollback_before',jsonb_build_object('contact',to_jsonb(c),'submission',to_jsonb(s),'audits',
   (SELECT count(*) FROM public.audit_logs WHERE entity_id=f.contact_rollback))
  FROM e06it_fixture f JOIN public.clients c ON c.id=f.contact_rollback
  JOIN public.growth_form_submissions s ON s.id=f.sub_rollback;
+SET LOCAL ROLE service_role;
 SAVEPOINT e06it_native_statement;
 DO $statement_before_rollback$
-DECLARE f e06it_fixture; token text; result jsonb;
+DECLARE f e06it_fixture; token text; result jsonb; recovered jsonb;
 BEGIN
  SELECT * INTO f FROM e06it_fixture;
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_rollback;
  result:=public.growth_apply_submission_contact_tags(f.sub_rollback,1,f.automation_a,f.contact_rollback,f.actor_a,token,ARRAY['Campaign','North']);
+ recovered:=public.growth_submission_contact_tags_state(f.sub_rollback,f.contact_rollback,f.automation_a);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(result#>>'{result,outcome}'='applied'
   AND (SELECT tags=ARRAY['Keep','Campaign','North'] FROM public.clients WHERE id=f.contact_rollback)
-  AND public.growth_submission_contact_tags_state(f.sub_rollback,f.contact_rollback,f.automation_a)->'result'=result->'result',
+   AND recovered->'result'=result->'result',
   'native writer, exact audit capture and causal checkpoint all succeed under a real caller savepoint');
 END $statement_before_rollback$;
 ROLLBACK TO SAVEPOINT e06it_native_statement;
@@ -443,21 +480,26 @@ DO $rollback_and_original_retry$
 DECLARE f e06it_fixture; before_data jsonb; reply jsonb; claim jsonb; token text;
 BEGIN
  SELECT * INTO f FROM e06it_fixture; SELECT result INTO before_data FROM e06it_results WHERE label='rollback_before';
+ reply:=public.growth_submission_contact_tags_state(f.sub_rollback,f.contact_rollback,f.automation_a);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert((SELECT to_jsonb(c)=before_data->'contact' FROM public.clients c WHERE id=f.contact_rollback)
   AND (SELECT to_jsonb(s)=before_data->'submission' FROM public.growth_form_submissions s WHERE id=f.sub_rollback)
   AND (SELECT count(*)=(before_data->>'audits')::bigint FROM public.audit_logs WHERE entity_id=f.contact_rollback)
-  AND public.growth_submission_contact_tags_state(f.sub_rollback,f.contact_rollback,f.automation_a)->>'code'='unknown',
+   AND reply->>'code'='unknown',
   'actual rollback removes contact change, native audit and causal result together; status stays UNKNOWN');
  -- A read never grants a write. Only the original admitted lifecycle creates
  -- the next current attempt, using the SAME original submission and contact.
+ SET LOCAL ROLE service_role;
  PERFORM public.growth_fail_submission(f.sub_rollback,'synthetic rolled-back statement');
  claim:=public.growth_claim_submission(f.sub_rollback);
  PERFORM pg_temp.e06it_assert(claim->'claimed'='true' AND claim->>'attempts'='2','original failed/claim lifecycle alone admits the same-source retry attempt');
  SELECT to_jsonb(updated_at)#>>'{}' INTO token FROM public.clients WHERE id=f.contact_rollback;
  reply:=public.growth_apply_submission_contact_tags(f.sub_rollback,2,f.automation_a,f.contact_rollback,f.actor_a,token,ARRAY['Campaign','North']);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply#>>'{result,outcome}'='applied'
   AND (SELECT count(*)=(before_data->>'audits')::bigint+1 FROM public.audit_logs WHERE entity_id=f.contact_rollback),
   'same original retry captures one real tag mutation after rollback without a replacement contact/request');
+ SET LOCAL ROLE service_role;
 END $rollback_and_original_retry$;
 RESET ROLE;
 
@@ -491,21 +533,27 @@ BEGIN
  saved:=public.growth_form_set_intake(f.form_a,false,NULL,NULL,NULL,NULL,'{}');
  RESET ROLE;
  PERFORM pg_temp.e06it_server(); SET LOCAL ROLE service_role;
+ RESET ROLE;
  UPDATE public.growth_form_automations SET enabled=false WHERE id=f.automation_a;
  SELECT count(*) INTO audits FROM public.audit_logs WHERE entity_id=f.contact_existing;
+ SET LOCAL ROLE service_role;
  reply:=public.growth_submission_contact_tags_state(f.sub_applied,f.contact_existing,f.automation_a);
  PERFORM pg_temp.e06it_assert(reply->'result'=original_result AND reply->'replayed'='true',
   'pure status keeps historical configured tags, source version and exact audit after current config/contact changes');
  reply:=public.growth_apply_submission_contact_tags(f.sub_applied,999,f.automation_a,f.contact_existing,NULL,NULL,NULL);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply->'result'=original_result AND reply->'replayed'='true'
   AND (SELECT tags=ARRAY['Later authored tag'] FROM public.clients WHERE id=f.contact_existing)
   AND (SELECT count(*)=audits FROM public.audit_logs WHERE entity_id=f.contact_existing),
   'same-binding apply replay returns original history without reapplying tags, requiring another claim, or minting audit');
+ SET LOCAL ROLE service_role;
  PERFORM public.growth_complete_submission(f.sub_applied);
  reply:=public.growth_submission_contact_tags_state(f.sub_applied,f.contact_existing,f.automation_a);
+ RESET ROLE;
  PERFORM pg_temp.e06it_assert(reply->'result'=original_result
   AND (SELECT processing_state='done' AND processed AND contact_tags_result=original_result FROM public.growth_form_submissions WHERE id=f.sub_applied),
   'unchanged original completion preserves the exact original causal result');
+ SET LOCAL ROLE service_role;
  -- The generic outer dispatch summary may later carry an error. It does not
  -- own or overwrite this original submission's causal field.
  INSERT INTO public.growth_submission_dispatches(submission_id,automation_id,tenant_id,target_slug,status,result,error)

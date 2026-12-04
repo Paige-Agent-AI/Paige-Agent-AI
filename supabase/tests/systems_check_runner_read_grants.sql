@@ -10,7 +10,7 @@
 -- (production evidence: 2026-10-26 09:00 UTC fleet sweep, every tenant, an empty-message
 -- PostgREST refusal). This test pins BOTH directions so the class cannot recur silently:
 --
---   (A) every table the runner modules read today carries service_role SELECT — derived by
+--   (A) every table the runner modules read today is readable by service_role at the runner's scope — derived by
 --       enumerating `admin.from("` across supabase/functions/_shared/systems-check-runners/
 --       (tenant + operator subdirectory). A future runner that reads a NEW table without its
 --       grant fails HERE at CI time, not in the fleet.
@@ -28,18 +28,33 @@
 
 BEGIN;
 
+-- The CRM and operator runners request exact counts using only these
+-- projections and filters. Exercise them as the actual service identity so a
+-- source-declared column grant is sufficient and an incomplete grant fails.
+SET LOCAL ROLE service_role;
+SELECT count(id)
+  FROM public.clients
+  WHERE tenant_id = '00000000-0000-0000-0000-000000000000'::uuid;
+SELECT count(user_id)
+  FROM public.user_roles
+  WHERE role = 'super_admin';
+SELECT count(id)
+  FROM public.webhook_event_log
+  WHERE direction = 'inbound' AND status = 'failed'
+    AND created_at >= current_timestamp - interval '168 hours';
+RESET ROLE;
+
 -- ── (A) the complete enumerated runner read-set is service_role-readable ──────────────────
 -- Maintained list: regenerate with
 --   grep -rhoE 'from\("[a-z0-9_]+"' supabase/functions/_shared/systems-check-runners/ | sort -u
--- and keep this array EXACTLY equal to it (the maintenance rule 20260816160000 set: the grant
--- set covers every `.from()` target; this test is that rule made executable). The character
+-- and keep that set equal to the array plus the explicitly qualified queries above.
+-- The maintenance rule 20260816160000 set covers every `.from()` target. The character
 -- class must include 0-9 — tenant_n8n_connections and tenant_a2p_registrations carry digits
 -- and a digits-less recipe silently drops them (review P3/P2 of 5c6a8a0ab).
 DO $$ DECLARE
   t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'clients',
     'deals',
     'growth_pages',
     'mcp_connections',
@@ -57,9 +72,7 @@ BEGIN
     'tenant_phone_numbers',
     'tenant_twilio_subaccounts',
     'tenant_workflows',
-    'tenants',
-    'user_roles',
-    'webhook_event_log'
+    'tenants'
   ] LOOP
     IF NOT has_table_privilege('service_role', 'public.' || t, 'SELECT') THEN
       RAISE EXCEPTION '(A) service_role lacks SELECT on public.% — a Systems Check runner reads this table; add the grant (see 20260816160000 and 20271115100000) or stop reading it', t;
@@ -73,6 +86,13 @@ END $$;
 -- DEFINER doors. If a future change grants authenticated SELECT here directly, that is a §9
 -- boundary change and must be its own reviewed decision — not a side effect of a monitor fix.
 DO $$ BEGIN
+  IF has_table_privilege('service_role', 'public.webhook_event_log', 'SELECT')
+     OR has_column_privilege('service_role', 'public.webhook_event_log', 'target_url', 'SELECT')
+     OR has_column_privilege('service_role', 'public.webhook_event_log', 'payload_summary', 'SELECT')
+     OR has_column_privilege('service_role', 'public.webhook_event_log', 'request_payload', 'SELECT')
+     OR has_column_privilege('service_role', 'public.webhook_event_log', 'response_body', 'SELECT') THEN
+    RAISE EXCEPTION '(B) the webhook health reader must not acquire destination, payload or response visibility';
+  END IF;
   IF has_table_privilege('authenticated', 'public.mcp_connections', 'SELECT') THEN
     RAISE EXCEPTION '(B) authenticated must not hold direct SELECT on public.mcp_connections (§9 boundary)';
   END IF;

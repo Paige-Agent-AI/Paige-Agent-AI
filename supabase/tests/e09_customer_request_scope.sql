@@ -1,7 +1,7 @@
 -- Original replayed native functions and real roles. Synthetic, rolled back;
 -- provider execution disabled, no production identities or effectful acceptance.
 BEGIN;
-SELECT plan(295);
+SELECT plan(301);
 
 INSERT INTO auth.users(id,aud,role,email,email_confirmed_at,raw_app_meta_data) VALUES
  ('e0970100-0000-4000-8000-000000000001','authenticated','authenticated','scope-owner@tests.invalid',now(),'{"comms_provider_execution":"disabled"}'),
@@ -466,7 +466,24 @@ SELECT is((SELECT md5(replace(prosrc,'    AND id = public.client_portal_relation
 ','')) FROM pg_proc WHERE oid='public.ensure_client_role_self_heal()'::regprocedure),'2c3c45b1007a7658666b4863a8b9dbd0','protected recovery exact predicate inverse preserves original role/stage/audit path');
 SELECT ok((SELECT pg_get_userbyid(proowner)='postgres' AND NOT prosecdef AND provolatile='v' AND proconfig=ARRAY['search_path=public'] FROM pg_proc WHERE oid='public.load_self_context()'::regprocedure) AND has_function_privilege('authenticated','public.load_self_context()','EXECUTE') AND has_function_privilege('service_role','public.load_self_context()','EXECUTE') AND NOT has_function_privilege('anon','public.load_self_context()','EXECUTE'),'self-context keeps original INVOKER/RLS/owner/ACL');
 SELECT ok((SELECT pg_get_userbyid(proowner)='postgres' AND prosecdef AND provolatile='v' AND proconfig=ARRAY['search_path=public'] FROM pg_proc WHERE oid='public.ensure_client_role_self_heal()'::regprocedure) AND (SELECT array_agg(pg_get_userbyid(a.grantee)||':'||a.privilege_type||':'||a.is_grantable::text ORDER BY pg_get_userbyid(a.grantee)) FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a WHERE p.oid='public.ensure_client_role_self_heal()'::regprocedure) IN (ARRAY['postgres:EXECUTE:false'],ARRAY['postgres:EXECUTE:false','service_role:EXECUTE:false']) AND NOT has_function_privilege('authenticated','public.ensure_client_role_self_heal()','EXECUTE') AND NOT has_function_privilege('anon','public.ensure_client_role_self_heal()','EXECUTE'),'recovery preserves either observed original internal-only ACL, never grants browser execution');
-SELECT is((SELECT md5(prosrc) FROM pg_proc WHERE oid='public.load_contact_context(uuid,text[])'::regprocedure),'66685db32ea456a064dc0f373fe92410','original consent/context loader remains byte-identical');
+SELECT is((SELECT md5(prosrc) FROM pg_proc WHERE oid='paige_portal_context_private.load(uuid,text[])'::regprocedure),
+  'e68a2de3245b9da62fc73774002de716','exact native consent/context loader preserves the reviewed source contract');
+SELECT ok((SELECT NOT prosecdef AND provolatile='v' AND proconfig=ARRAY['search_path=public']
+  FROM pg_proc WHERE oid='public.load_contact_context(uuid,text[])'::regprocedure)
+  AND has_function_privilege('authenticated','public.load_contact_context(uuid,text[])','EXECUTE')
+  AND has_function_privilege('service_role','public.load_contact_context(uuid,text[])','EXECUTE')
+  AND NOT has_function_privilege('anon','public.load_contact_context(uuid,text[])','EXECUTE'),
+  'contact-context wrapper retains invoker mode and original execution roles');
+SELECT ok(NOT has_schema_privilege('authenticated','paige_portal_context_private','USAGE')
+  AND NOT has_column_privilege('authenticated','public.clients','paige_shared_context_consent','SELECT')
+  AND NOT has_any_column_privilege('authenticated','public.paige_context_loads','INSERT')
+  AND NOT pg_has_role('authenticated','paige_portal_context','SET')
+  AND NOT pg_has_role('service_role','paige_portal_context','SET')
+  AND (SELECT NOT rolcanlogin AND NOT rolbypassrls FROM pg_roles WHERE rolname='paige_portal_context'),
+  'execution role is private, cannot be assumed, and exposes neither raw consent nor raw receipt insertion');
+SELECT is(pg_temp.as_scope_user('e0970100-0000-4000-8000-000000000001',
+  $q$SELECT paige_portal_context_private.load('e0970300-0000-4000-8000-000000000011',ARRAY['contact'])$q$)->>'sqlstate',
+  '42501','caller cannot invoke the private loader directly');
 SELECT is(pg_temp.scope_read('SELECT public.load_self_context()','e0970200-0000-4000-8000-000000000001')->>'error','NO_LINKED_CONTACT','pure customer retains original raw CRM RLS refusal');
 SELECT is(pg_temp.scope_read('SELECT to_jsonb(h) FROM public.ensure_client_role_self_heal() h','e0970200-0000-4000-8000-000000000001')->>'sqlstate','42501','customer cannot invoke protected legacy recovery');
 SELECT is(pg_temp.as_scope_user(NULL,'SELECT public.load_self_context()')->>'error','NO_LINKED_CONTACT','self-context never substitutes missing actual subject');
@@ -474,6 +491,26 @@ SELECT set_config('paige.portal_access_write','1',true);
 UPDATE public.clients SET linked_user_id='e0970100-0000-4000-8000-000000000001',portal_access_state='open',status='active',portal_access_former_user_id=NULL WHERE id='e0970300-0000-4000-8000-000000000012';
 SELECT set_config('paige.portal_access_write','',true);
 SELECT is(pg_temp.as_scope_user('e0970100-0000-4000-8000-000000000001','SELECT public.load_self_context()','{"x-client-portal-business":"e0970200-0000-4000-8000-000000000001"}')->>'contact_id','e0970300-0000-4000-8000-000000000011','authorized INVOKER self-context reads selected A through original consent loader');
+INSERT INTO public.paige_data_source_registry
+  (surface, field_key, table_name, ecosystem_owner, sync_mechanism,
+   paige_context_eligible, context_scope, context_fk_column, context_field_whitelist)
+VALUES
+  ('NativePortalApproved','native.portal.test.allowed','clients','paige','native',true,'self','id',ARRAY['id']),
+  ('NativePortalPrivate','native.portal.test.private','clients','paige','native',true,'self','id',ARRAY['paige_shared_context_consent']),
+  ('NativePortalOtherScope','native.portal.test.scope','clients','paige','native',true,'platform','id',ARRAY['id']);
+CREATE TEMP TABLE portal_native_bundle ON COMMIT DROP AS SELECT
+  pg_temp.as_scope_user('e0970100-0000-4000-8000-000000000001','SELECT public.load_self_context()',
+    '{"x-client-portal-business":"e0970200-0000-4000-8000-000000000001"}') AS result;
+SELECT is(result->'bundle'->'NativePortalApproved'->0->>'id','e0970300-0000-4000-8000-000000000011',
+  'registered authorized context returns exactly the selected subject') FROM portal_native_bundle;
+SELECT ok(NOT ((result->'bundle') ? 'NativePortalPrivate') AND NOT ((result->'bundle') ? 'NativePortalOtherScope'),
+  'excluded scope and executor-only private consent stay out of the registered context') FROM portal_native_bundle;
+SELECT ok(EXISTS (SELECT 1 FROM public.paige_context_loads
+  WHERE id=(result->>'load_id')::uuid AND tenant_id='e0970200-0000-4000-8000-000000000001'
+    AND contact_id='e0970300-0000-4000-8000-000000000011'
+    AND caller_user_id='e0970100-0000-4000-8000-000000000001' AND consent_state='self'
+    AND surfaces_used @> ARRAY['NativePortalApproved'] AND NOT surfaces_used @> ARRAY['NativePortalPrivate']),
+  'exact load receipt persists through the original private ledger') FROM portal_native_bundle;
 SELECT is(pg_temp.as_scope_user('e0970100-0000-4000-8000-000000000001','SELECT public.load_self_context()','{"x-client-portal-business":"e0970200-0000-4000-8000-000000000002"}')->>'error','NO_LINKED_CONTACT','selected B cannot bypass original active-workspace RLS');
 SELECT is(pg_temp.as_scope_user('e0970100-0000-4000-8000-000000000001','SELECT public.load_self_context()')->>'sqlstate','42501','two legitimate self-links require explicit selection');
 SELECT is(pg_temp.as_scope_user('e0970100-0000-4000-8000-000000000001','SELECT public.load_self_context()','{"x-client-portal-business":"invalid"}')->>'sqlstate','42501','malformed self-context business does not fall back');

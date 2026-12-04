@@ -12,6 +12,11 @@ import type {
   FunnelDay,
 } from "./types";
 
+const conversionColumns =
+  "id, amount_cents, commission_cents, status, converted_at";
+const commissionTierColumns =
+  "id, tier_key, display_name, commission_rate, is_recurring, duration_months";
+
 function toIsoDateOnly(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
@@ -63,7 +68,7 @@ export async function fetchAffiliateConversions(
 ): Promise<ConversionRow[]> {
   let q = supabase
     .from("referral_conversions")
-    .select("*")
+    .select(conversionColumns)
     .eq("affiliate_id", affiliateId)
     .order("converted_at", { ascending: false })
     .limit(200);
@@ -84,7 +89,7 @@ export async function fetchMyRecentConversions(
 ): Promise<ConversionRow[]> {
   const { data, error } = await supabase
     .from("referral_conversions")
-    .select("*")
+    .select(conversionColumns)
     .eq("affiliate_id", affiliateId)
     .order("converted_at", { ascending: false })
     .limit(limit);
@@ -98,7 +103,7 @@ export async function fetchMyRecentConversions(
 export async function fetchCommissionTiers(): Promise<CommissionTier[]> {
   const { data, error } = await supabase
     .from("affiliate_commission_tiers")
-    .select("*")
+    .select(commissionTierColumns)
     .order("commission_rate", { ascending: false });
   if (error) throw error;
   return (data ?? []) as CommissionTier[];
@@ -109,7 +114,7 @@ export async function updateCommissionTier(
   patch: Partial<
     Pick<
       CommissionTier,
-      "commission_rate" | "is_recurring" | "duration_months" | "display_name" | "notes"
+      "commission_rate" | "is_recurring" | "duration_months"
     >
   >,
 ): Promise<CommissionTier> {
@@ -117,7 +122,7 @@ export async function updateCommissionTier(
     .from("affiliate_commission_tiers")
     .update(patch)
     .eq("id", id)
-    .select()
+    .select(commissionTierColumns)
     .single();
   if (error) throw error;
   return data as CommissionTier;

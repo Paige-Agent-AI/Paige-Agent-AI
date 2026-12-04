@@ -248,7 +248,6 @@ export function BusinessCreditSection({ businessId, userId, onCompletionChange }
           file_path: filePath,
           file_size: file.size,
           report_type: "business",
-          analysis_status: "pending",
         });
         if (dbErr) throw dbErr;
 

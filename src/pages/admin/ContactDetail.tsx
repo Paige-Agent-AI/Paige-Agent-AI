@@ -139,7 +139,7 @@ export default function ContactDetail() {
         const [actRes, taskRes, noteRes, fileRes, bizRes] = await Promise.all([
           supabase.from("communication_log").select("*").eq("user_id", c.linked_user_id).order("created_at", { ascending: false }).limit(50),
           supabase.from("tasks").select("*").eq("user_id", c.linked_user_id).order("created_at", { ascending: false }).limit(50),
-          supabase.from("client_memory").select("*").eq("client_user_id", c.linked_user_id).eq("is_active", true).order("created_at", { ascending: false }).limit(50),
+          supabase.from("client_memory").select("id").eq("client_user_id", c.linked_user_id).eq("is_active", true).order("created_at", { ascending: false }).limit(50),
           supabase.from("documents").select("*").eq("user_id", c.linked_user_id).order("uploaded_at", { ascending: false }).limit(50),
           supabase.from("businesses").select("id, legal_name, dba, entity_type").eq("owner_user_id", c.linked_user_id).order("created_at", { ascending: false }),
         ]);
@@ -150,7 +150,7 @@ export default function ContactDetail() {
         setBusinesses((bizRes.data ?? []) as Business[]);
       } else {
         const [noteRes, fileRes] = await Promise.all([
-          supabase.from("client_memory").select("*").eq("client_id", clientId).eq("is_active", true).order("created_at", { ascending: false }).limit(50),
+          supabase.from("client_memory").select("id").eq("client_id", clientId).eq("is_active", true).order("created_at", { ascending: false }).limit(50),
           supabase.from("documents").select("*").eq("client_id", clientId).order("uploaded_at", { ascending: false }).limit(50),
         ]);
         setNotes(noteRes.data || []);

@@ -17,7 +17,6 @@ interface MemoryRecord {
   content: string;
   is_active: boolean;
   created_at: string;
-  source_session_id: string | null;
 }
 
 const typeIcons: Record<string, React.ReactNode> = {
@@ -68,7 +67,7 @@ export function ClientMemoryTab({ clientUserId }: ClientMemoryTabProps) {
     setLoading(true);
     const { data, error } = await supabase
       .from("client_memory")
-      .select("*")
+      .select("id, memory_type, content, is_active, created_at")
       .eq("client_user_id", clientUserId)
       .order("created_at", { ascending: false });
 

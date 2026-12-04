@@ -129,6 +129,14 @@ WITH (security_invoker = false) AS
      LEFT JOIN public.funding_readiness_scores frs ON ((frs.user_id = c.linked_user_id)));
 
 
+-- Grant while the migration role still owns the private view. A hosted
+-- non-superuser cannot grant this after transferring ownership and revoking SET.
+-- Direct access still requires private-schema USAGE, which callers do not receive.
+GRANT SELECT ON paige_readiness_private.original_row TO authenticated, service_role;
+CREATE OR REPLACE VIEW public.contact_readiness_rollup
+WITH (security_invoker = true) AS
+SELECT * FROM paige_readiness_private.original_row;
+
 DO $owner$
 DECLARE temporary_set boolean := NOT pg_has_role(current_user, 'paige_readiness_projector', 'SET');
 BEGIN
@@ -145,13 +153,14 @@ BEGIN
 END $owner$;
 REVOKE CREATE ON SCHEMA paige_readiness_private FROM paige_readiness_projector;
 
-
-
--- The private view grant is usable through the prebound invoker projection.
--- Direct access requires private-schema USAGE, which callers do not receive.
-GRANT SELECT ON paige_readiness_private.original_row TO authenticated, service_role;
-CREATE OR REPLACE VIEW public.contact_readiness_rollup
-WITH (security_invoker = true) AS
-SELECT * FROM paige_readiness_private.original_row;
+DO $access$
+BEGIN
+  IF NOT has_table_privilege('authenticated', 'paige_readiness_private.original_row', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'paige_readiness_private.original_row', 'SELECT')
+     OR has_schema_privilege('authenticated', 'paige_readiness_private', 'USAGE')
+     OR has_schema_privilege('service_role', 'paige_readiness_private', 'USAGE') THEN
+    RAISE EXCEPTION 'READINESS_PROJECTION_ACCESS_MISMATCH';
+  END IF;
+END $access$;
 
 COMMIT;

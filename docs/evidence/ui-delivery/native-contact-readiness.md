@@ -54,3 +54,9 @@ The lockfile-pinned ESLint configuration reproduced 14 errors on the prior sourc
 The public self and contact entry points preserve their caller and selected relationship. The native executor reads the existing consent decision and records the original receipt under the caller. Its private schema is inaccessible to browser roles. Browser sessions cannot insert a raw receipt. The read path excludes the executor-only consent column from dynamic sources.
 
 The stock PostgreSQL 16.14 loopback proof reproduced the original permission error. The exact draft returned the approved scoped bundle and verified foreign and paused relationship denial, direct private access denial, and receipt ownership. It also preserved the original rule for staff withdrawal and customer authorization. The independent source reviewer verified the migration and isolated fixture grants. Hosted pgTAP and real signed-in Portal verification remain open.
+
+## Contact Methods grant ordering
+
+The clean-source hosted run at `f0369fe6c099854f713b5f99a552c00cb680be25` passed both portal suites and failed the Contact Methods proof at its first private-view permission check. The database step count was 226 passed, one failed, and one runner-cleanup skip.
+
+An isolated PostgreSQL 16 fixture reproduced both the original missing client grants and the hosted private-view denial under a non-superuser migration role. Moving the existing private view grants before ownership transfer restored the original scoped contact rollup and scoring. The ranked query returned its 500-row limit from a 1,200-row synthetic fixture. Raw, foreign-scope, and subjectless access remained denied. The migration asserts the final view grants and absence of browser-role access to its private schema. Independent review passed the exact migration blob `2f2eec866278409f85cf75107ef831fc53e85418`. Hosted confirmation and authenticated serving verification remain open.

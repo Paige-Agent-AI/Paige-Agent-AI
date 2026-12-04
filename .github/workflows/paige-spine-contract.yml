@@ -1158,6 +1158,7 @@ jobs:
       # refusal, the same-transaction hashes-only paige_audit_log write with audit-fail⇒no-commit (A1),
       # the write-only return (A3), and the static https/SSRF URL validation (A4).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_endpoint_setter.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — the registry-native connection WRITERS (G1a-1, migration 20270331000000).
       # Proves create_mcp_connection / create_mcp_rest_connection (accept/reject matrix, F4 credential-bundle
       # enumeration, REST lane), disconnect_mcp_connection (soft disable incl. the url-embedded credential
@@ -1165,6 +1166,7 @@ jobs:
       # re-key = reconnect (enabled restored), get_mcp_connections_v2.configured honest for url/none, and the
       # §51 per-tier write matrix + A1/A3 no-leak. Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_connection_create.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP10 PR15: the tenant's own connection list carries the probe's CLOSED error code —
       # verbatim (A), always closed-shaped (B), prose refused at the write (C), foreign-tenant
       # clean (D). Rides this replayed DB for the same §24 reason as above.
@@ -1182,6 +1184,7 @@ jobs:
       # without clobbering the fresh config/catalog), and INT-153 (the writer bearer/header min-length floor
       # through create_mcp_connection, oauth exempt). Rides this replayed DB for the same §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_oauth_state_and_hardenings.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Paige can SEE her MCP connections (migration 20270410214500). list_integration_surface read
       # ONLY channel_connectors, so every MCP connection a tenant owned was invisible to her — absent,
       # not stale. Proves: the channel_connectors half is untouched (§58, incl. from_address/
@@ -1196,6 +1199,7 @@ jobs:
       # ordinary-member side); and no credential material crosses. Rides this replayed DB for the same
       # §24 reason as above.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/integrations_surface_sees_mcp.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP10: the Systems Check runner read-set grant pin. 20260816160000 declared the rule
       # ("the grant set covers every table the runner modules .from()"); PR7 added two read
       # targets without the grants and every scheduled sweep errored until 20271115100000.

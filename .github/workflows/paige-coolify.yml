@@ -8,6 +8,8 @@ on:
     paths:
       - '.github/workflows/paige-coolify.yml'
       - '.github/paige-coolify/**'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_run:
     workflows: [ci]
     branches: [main]
@@ -37,11 +39,14 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - name: Test the production promotion contract without provider credentials
         run: node --test .github/paige-coolify/deploy.test.mjs
-      - name: Build and check the pull request image
-        run: bash .github/paige-coolify/build.sh "$GITHUB_SHA" "paige-pr:$GITHUB_SHA"
+      - name: Build and check the exact pull request image
+        env:
+          REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/paige-coolify/build.sh "$REVIEW_HEAD" "paige-pr:$REVIEW_HEAD"
 
   build:
     if: >-

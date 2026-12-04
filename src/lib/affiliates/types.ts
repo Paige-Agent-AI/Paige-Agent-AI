@@ -6,9 +6,6 @@ export interface CommissionTier {
   commission_rate: number;       // 0.40 = 40%
   is_recurring: boolean;
   duration_months: number | null;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface AffiliateStatRow {
@@ -38,11 +35,6 @@ export interface FunnelDay {
 // v2 schema: integer cents.
 export interface ConversionRow {
   id: string;
-  affiliate_id: string;
-  referred_user_id: string;
-  referral_code: string;
-  stripe_customer_id: string | null;
-  stripe_subscription_id: string | null;
   amount_cents: number;
   commission_cents: number;
   status: "attributed" | "expired" | "reversed" | string;

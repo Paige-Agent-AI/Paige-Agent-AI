@@ -145,8 +145,50 @@ SELECT set_config('request.jwt.claims',
 -- Finance rows (credit predictions, funding outcomes, outreach drafts) carry no business, so no
 -- assignment opens them, active or inactive (20270505000000).
 
--- 3. credit_predictions SELECT
+-- Keep the actual caller proof. ACL denial and zero rows are both closed; seeing
+-- either synthetic subject is a failure, independent of the caller's grants.
+CREATE FUNCTION pg_temp.assert_s11_finance_reads_closed() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  _relation regclass;
+  _subject_column name;
+  _visible int;
+BEGIN
+  FOR _relation, _subject_column IN
+    SELECT * FROM (VALUES
+      ('public.credit_predictions'::regclass, 'user_id'::name),
+      ('public.funding_application_outcomes'::regclass, 'user_id'::name),
+      ('public.outreach_drafts'::regclass, 'client_user_id'::name)
+    ) AS relations(relation_id, subject_column)
+  LOOP
+    BEGIN
+      EXECUTE format('SELECT count(*) FROM %s WHERE %I = ANY ($1)', _relation, _subject_column)
+        INTO _visible USING ARRAY[
+          'a1100000-0000-0000-0000-0000000000a1'::uuid,
+          'a1100000-0000-0000-0000-0000000000b1'::uuid
+        ];
+    EXCEPTION WHEN insufficient_privilege THEN
+      CONTINUE;
+    END;
+    IF _visible <> 0 THEN
+      RAISE EXCEPTION 'S11 %: ordinary coach sees % protected finance rows', _relation, _visible;
+    END IF;
+  END LOOP;
+END $$;
+
 SET LOCAL ROLE authenticated;
+SELECT pg_temp.assert_s11_finance_reads_closed();
+RESET ROLE;
+
+-- Exercise the original row policies even when the real API role has no SQL read
+-- grant. This non-login role inherits authenticated policy membership and can
+-- only select each subject key inside this rolled-back test.
+CREATE ROLE s11_finance_policy_probe NOLOGIN INHERIT NOBYPASSRLS IN ROLE authenticated;
+GRANT SELECT (user_id) ON public.credit_predictions TO s11_finance_policy_probe;
+GRANT SELECT (user_id) ON public.funding_application_outcomes TO s11_finance_policy_probe;
+GRANT SELECT (client_user_id) ON public.outreach_drafts TO s11_finance_policy_probe;
+
+-- 3. credit_predictions SELECT
+SET LOCAL ROLE s11_finance_policy_probe;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
@@ -158,7 +200,7 @@ RESET ROLE;
 SELECT ok(true, 'credit_predictions SELECT: no assignment opens predictions, active or inactive');
 
 -- 4. funding_application_outcomes SELECT
-SET LOCAL ROLE authenticated;
+SET LOCAL ROLE s11_finance_policy_probe;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
@@ -192,7 +234,7 @@ RESET ROLE;
 SELECT ok(true, 'funding_application_outcomes INSERT: refused for active and inactive assignments');
 
 -- 6. outreach_drafts SELECT
-SET LOCAL ROLE authenticated;
+SET LOCAL ROLE s11_finance_policy_probe;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
@@ -229,6 +271,10 @@ UPDATE public.coach_clients SET status = 'active'
    AND client_user_id = 'a1100000-0000-0000-0000-0000000000b1';
 
 SET LOCAL ROLE authenticated;
+SELECT pg_temp.assert_s11_finance_reads_closed();
+RESET ROLE;
+
+SET LOCAL ROLE s11_finance_policy_probe;
 DO $$
 DECLARE _i int;
 BEGIN
@@ -238,7 +284,7 @@ END $$;
 RESET ROLE;
 SELECT ok(true, 'reactivating an assignment does not open credit_predictions');
 
-SET LOCAL ROLE authenticated;
+SET LOCAL ROLE s11_finance_policy_probe;
 DO $$
 DECLARE _i int;
 BEGIN

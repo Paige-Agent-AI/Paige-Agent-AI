@@ -10,7 +10,7 @@
 -- (production evidence: 2026-10-26 09:00 UTC fleet sweep, every tenant, an empty-message
 -- PostgREST refusal). This test pins BOTH directions so the class cannot recur silently:
 --
---   (A) every table the runner modules read today carries service_role SELECT — derived by
+--   (A) every table the runner modules read today is readable by service_role at the runner's scope — derived by
 --       enumerating `admin.from("` across supabase/functions/_shared/systems-check-runners/
 --       (tenant + operator subdirectory). A future runner that reads a NEW table without its
 --       grant fails HERE at CI time, not in the fleet.
@@ -28,18 +28,26 @@
 
 BEGIN;
 
+-- The CRM runner requests an exact count with only id in its projection and tenant_id
+-- in its filter. Exercise that query as the real database role so the source-declared
+-- column grant is sufficient and removing either column fails qualification.
+SET LOCAL ROLE service_role;
+SELECT count(id)
+  FROM public.clients
+  WHERE tenant_id = '00000000-0000-0000-0000-000000000000'::uuid;
+RESET ROLE;
+
 -- ── (A) the complete enumerated runner read-set is service_role-readable ──────────────────
 -- Maintained list: regenerate with
 --   grep -rhoE 'from\("[a-z0-9_]+"' supabase/functions/_shared/systems-check-runners/ | sort -u
--- and keep this array EXACTLY equal to it (the maintenance rule 20260816160000 set: the grant
--- set covers every `.from()` target; this test is that rule made executable). The character
+-- and keep that set equal to the array plus the explicitly qualified clients query above.
+-- The maintenance rule 20260816160000 set covers every `.from()` target. The character
 -- class must include 0-9 — tenant_n8n_connections and tenant_a2p_registrations carry digits
 -- and a digits-less recipe silently drops them (review P3/P2 of 5c6a8a0ab).
 DO $$ DECLARE
   t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'clients',
     'deals',
     'growth_pages',
     'mcp_connections',

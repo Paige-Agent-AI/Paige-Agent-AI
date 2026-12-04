@@ -71,6 +71,30 @@ interface AnalysisResult {
   public_records: Array<{ type: string; filed_date: string | null; amount: number | null; status: string }>;
 }
 
+interface CreditAnalysisResponse {
+  error?: string;
+  validation_flags?: unknown[];
+  analysis?: Omit<AnalysisResult, "negative_items" | "positive_accounts"> & {
+    scores?: unknown;
+    score_model?: unknown;
+    cross_bureau_discrepancies?: unknown[];
+    fraud_alerts?: unknown;
+    security_freezes?: unknown;
+    negative_items?: Array<NegativeItem & {
+      account_number?: string | null;
+      bureaus_reporting?: string[];
+      original_amount?: number | null;
+    }>;
+    positive_accounts?: Array<PositiveAccount & {
+      account_number?: string | null;
+      original_amount?: number | null;
+      payment_history_percentage?: number | null;
+      date_closed?: string | null;
+      responsibility?: string | null;
+    }>;
+  };
+}
+
 interface ReportUpload {
   id: string;
   user_id: string;
@@ -198,7 +222,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
 
       const targetUserId = clientUserId || currentUser.id;
 
-      const { data, error } = await supabase.functions.invoke('analyze-credit-report', {
+      const { data, error } = await supabase.functions.invoke<CreditAnalysisResponse>('analyze-credit-report', {
         body: { uploadId },
       });
 
@@ -219,7 +243,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
                 report_type: analysis.report_type || 'consumer',
                 scores: analysis.scores,
                 score_model: analysis.score_model,
-                negative_items: (analysis.negative_items || []).map((item: any) => ({
+                negative_items: (analysis.negative_items || []).map((item) => ({
                   creditor_name: item.creditor_name,
                   account_number: item.account_number || item.account_number_masked || null,
                   account_number_masked: item.account_number || item.account_number_masked || null,
@@ -234,7 +258,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
                   status: item.status || 'active',
                 })),
                 hard_inquiries: analysis.hard_inquiries || [],
-                positive_accounts: (analysis.positive_accounts || []).map((acct: any) => ({
+                positive_accounts: (analysis.positive_accounts || []).map((acct) => ({
                   creditor: acct.creditor,
                   account_number: acct.account_number || null,
                   account_type: acct.account_type,
@@ -291,11 +315,13 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
       });
 
       if (error) throw error;
-      const result = data as any;
-      if (!result?.success) throw new Error(result?.message || 'Delete failed');
+      const result = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+      if (result?.success !== true) {
+        throw new Error(typeof result?.message === 'string' && result.message ? result.message : 'Delete failed');
+      }
 
       // Also remove the file from storage
-      if (result.file_path) {
+      if (typeof result.file_path === 'string' && result.file_path) {
         await supabase.storage.from('credit-report-uploads').remove([result.file_path]);
       }
 
@@ -306,9 +332,12 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
 
       toast.success('Report and all related data deleted');
       await fetchUploads();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Delete error:', err);
-      toast.error('Failed to delete report', { description: err.message });
+      const description = err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
+        ? err.message
+        : undefined;
+      toast.error('Failed to delete report', { description });
     } finally {
       setDeletingUpload(null);
     }

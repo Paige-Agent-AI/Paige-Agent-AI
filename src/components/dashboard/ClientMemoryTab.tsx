@@ -86,7 +86,7 @@ export function ClientMemoryTab({ clientUserId }: ClientMemoryTabProps) {
       client_user_id: clientUserId,
       memory_type: "coach_note",
       content: noteContent.trim(),
-    } as any);
+    });
 
     if (error) {
       toast({ title: "Error", description: "Failed to add note.", variant: "destructive" });
@@ -101,7 +101,7 @@ export function ClientMemoryTab({ clientUserId }: ClientMemoryTabProps) {
   const handleDeactivate = async (memoryId: string) => {
     const { error } = await supabase
       .from("client_memory")
-      .update({ is_active: false } as any)
+      .update({ is_active: false })
       .eq("id", memoryId);
 
     if (error) {

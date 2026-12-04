@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Target, Calendar, DollarSign, TrendingUp, AlertCircle } from "lucide-react";
+import { Target, Calendar, DollarSign, TrendingUp, AlertCircle, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
 interface ClientGoalsCardProps {
@@ -78,14 +78,14 @@ export function ClientGoalsCard({ clientUserId, canEdit = true }: ClientGoalsCar
           .eq("user_id", clientUserId)
           .maybeSingle(),
         supabase
-          .from("client_goals" as any)
+          .from("client_goals")
           .select("id, goal_category, goal_description, target_amount, target_date, status, progress_notes, created_at")
           .eq("user_id", clientUserId)
           .order("created_at", { ascending: false }),
       ]);
       if (cancelled) return;
       setProfile((p.data as ProfileGoalData) ?? null);
-      setGoals(((g.data as any[]) ?? []) as ClientGoal[]);
+      setGoals(g.data ?? []);
       setLoading(false);
     }
     load();
@@ -94,8 +94,8 @@ export function ClientGoalsCard({ clientUserId, canEdit = true }: ClientGoalsCar
 
   const updateGoalStatus = async (goalId: string, status: string) => {
     const { error } = await supabase
-      .from("client_goals" as any)
-      .update({ status } as any)
+      .from("client_goals")
+      .update({ status })
       .eq("id", goalId);
     if (error) {
       toast.error("Failed to update status");
@@ -107,8 +107,8 @@ export function ClientGoalsCard({ clientUserId, canEdit = true }: ClientGoalsCar
 
   const saveNote = async (goalId: string) => {
     const { error } = await supabase
-      .from("client_goals" as any)
-      .update({ progress_notes: noteDraft } as any)
+      .from("client_goals")
+      .update({ progress_notes: noteDraft })
       .eq("id", goalId);
     if (error) {
       toast.error("Failed to save note");
@@ -256,7 +256,7 @@ export function ClientGoalsCard({ clientUserId, canEdit = true }: ClientGoalsCar
   );
 }
 
-function Field({ label, value, icon: Icon }: { label: string; value: string; icon?: any }) {
+function Field({ label, value, icon: Icon }: { label: string; value: string; icon?: LucideIcon }) {
   return (
     <div className="space-y-1">
       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">{label}</label>

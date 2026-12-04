@@ -46,6 +46,7 @@ GRANT SELECT (client_id, kind, value, is_primary, position)
 -- The four original helper queries are kept inline so the dedicated, RLS-bound
 -- owner remains authoritative for all joins and PostgreSQL can optimize the
 -- whole result used by the ordered Funding Lens list.
+-- security-invoker-exempt: private projection with a NOLOGIN NOBYPASSRLS owner; browser roles have no schema usage.
 CREATE VIEW paige_readiness_private.original_row
 WITH (security_invoker = false) AS
  SELECT c.id AS contact_id,

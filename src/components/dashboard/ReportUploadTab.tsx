@@ -116,12 +116,37 @@ interface ReportUploadTabProps {
 }
 
 export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
-  const [history, setHistory] = useState<{ scope: string | undefined; rows: ReportUpload[]; failed: boolean } | null>(null);
+  const [actorId, setActorId] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    let sessionChanged = false;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      sessionChanged = true;
+      if (active) setActorId(session?.user.id ?? null);
+    });
+    void supabase.auth.getUser().then(({ data }) => {
+      if (active && !sessionChanged) setActorId(data.user?.id ?? null);
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  if (actorId === undefined) return null;
+  if (actorId === null) {
+    return <p role="alert" className="text-sm text-muted-foreground">Sign in to see credit reports.</p>;
+  }
+  const subjectId = clientUserId || actorId;
+  return <ScopedReportUploadTab key={`${actorId}:${subjectId}`} actorId={actorId} subjectId={subjectId} />;
+}
+
+function ScopedReportUploadTab({ actorId, subjectId }: { actorId: string; subjectId: string }) {
+  const [history, setHistory] = useState<{ rows: ReportUpload[]; failed: boolean } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState<string | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [details, setDetails] = useState<{
-    scope: string | undefined;
     id: string;
     analyzedAt: string | null;
     result: ReportAnalysis | null;
@@ -130,40 +155,40 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
   // [§194] generatingDispute state removed.
   const [deletingUpload, setDeletingUpload] = useState<string | null>(null);
   const historyRequest = useRef(0);
-  const scopedHistory = history?.scope === clientUserId ? history : null;
-  const uploads = scopedHistory?.rows ?? [];
+  const mounted = useRef(false);
+  const uploads = history?.rows ?? [];
   const selectedMetadata = uploads.find((upload) => upload.id === selection) ?? uploads[0];
   const selectedId = selectedMetadata?.id;
   const selectedStatus = selectedMetadata?.analysis_status;
   const selectedAnalyzedAt = selectedMetadata?.last_analyzed_at ?? null;
-  const scopedDetails = details && details.scope === clientUserId && details.id === selectedId
+  const scopedDetails = details && details.id === selectedId
     && details.analyzedAt === selectedAnalyzedAt ? details : null;
   const selectedUpload = selectedMetadata && scopedDetails
     ? { ...selectedMetadata, analysis_result: scopedDetails.result }
     : null;
 
   const fetchUploads = useCallback(async () => {
+    if (!mounted.current) return;
     const request = ++historyRequest.current;
-    const userId = clientUserId || (await supabase.auth.getUser()).data.user?.id;
-    if (!userId) {
-      if (request === historyRequest.current) setHistory({ scope: clientUserId, rows: [], failed: true });
-      return;
-    }
 
     const { data, error } = await supabase
       .from('credit_report_uploads')
       .select('id, report_type, bureau_detected, file_name, analysis_status, estimated_score_impact, created_at, last_analyzed_at')
-      .eq('user_id', userId)
+      .eq('user_id', subjectId)
       .order('created_at', { ascending: false });
 
-    if (request === historyRequest.current) {
-      setHistory({ scope: clientUserId, rows: error ? [] : data ?? [], failed: !!error });
+    if (mounted.current && request === historyRequest.current) {
+      setHistory({ rows: error ? [] : data ?? [], failed: !!error });
     }
-  }, [clientUserId]);
+  }, [subjectId]);
 
   useEffect(() => {
+    mounted.current = true;
     void fetchUploads();
-    return () => { historyRequest.current += 1; };
+    return () => {
+      mounted.current = false;
+      historyRequest.current += 1;
+    };
   }, [fetchUploads]);
 
   useEffect(() => {
@@ -174,12 +199,12 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
       .from('credit_report_upload_details')
       .select('analysis_result')
       .eq('id', selectedId)
+      .eq('user_id', subjectId)
       .abortSignal(controller.signal)
       .maybeSingle()
       .then(({ data, error }) => {
         if (!controller.signal.aborted) {
           setDetails({
-            scope: clientUserId,
             id: selectedId,
             analyzedAt: selectedAnalyzedAt,
             result: (data?.analysis_result ?? null) as unknown as ReportAnalysis | null,
@@ -188,7 +213,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
         }
       });
     return () => controller.abort();
-  }, [clientUserId, selectedId, selectedStatus, selectedAnalyzedAt]);
+  }, [subjectId, selectedId, selectedStatus, selectedAnalyzedAt]);
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -208,9 +233,9 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
 
     try {
       const currentUser = (await supabase.auth.getUser()).data.user;
-      if (!currentUser) throw new Error('Not authenticated');
+      if (currentUser?.id !== actorId) throw new Error('Your sign-in changed. Reopen the credit reports.');
 
-      const targetUserId = clientUserId || currentUser.id;
+      const targetUserId = subjectId;
       const filePath = `${targetUserId}/${Date.now()}_${file.name}`;
 
       // The record comes first: staff reach a stored file only through the upload record whose path
@@ -261,12 +286,15 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
     try {
       const currentUser = (await supabase.auth.getUser()).data.user;
       const session = (await supabase.auth.getSession()).data.session;
-      if (!currentUser || !session) throw new Error('Not authenticated');
+      if (currentUser?.id !== actorId || session?.user.id !== actorId) {
+        throw new Error('Your sign-in changed. Reopen the credit reports.');
+      }
 
-      const targetUserId = clientUserId || currentUser.id;
+      const targetUserId = subjectId;
 
       const { data, error } = await supabase.functions.invoke<CreditAnalysisResponse>('analyze-credit-report', {
         body: { uploadId },
+        headers: { Authorization: `Bearer ${session.access_token}` },
       });
 
       if (error) throw error;
@@ -349,7 +377,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
     setDeletingUpload(upload.id);
     try {
       const currentUser = (await supabase.auth.getUser()).data.user;
-      if (!currentUser) throw new Error('Not authenticated');
+      if (currentUser?.id !== actorId) throw new Error('Your sign-in changed. Reopen the credit reports.');
 
       // Call the database function to cascade-delete related data
       const { data, error } = await supabase.rpc('delete_credit_report_upload', {
@@ -444,7 +472,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
         </div>
       </Card>
 
-      {scopedHistory?.failed && (
+      {history?.failed && (
         <p role="alert" className="text-sm text-muted-foreground">Report history couldn’t be read.</p>
       )}
 
@@ -783,7 +811,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
       )}
 
       {/* Empty State */}
-      {scopedHistory && !scopedHistory.failed && uploads.length === 0 && (
+      {history && !history.failed && uploads.length === 0 && (
         <Card className="p-12 bg-card border-border text-center">
           <Upload className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
           <h3 className="text-lg font-semibold text-foreground mb-2">No Reports Uploaded Yet</h3>

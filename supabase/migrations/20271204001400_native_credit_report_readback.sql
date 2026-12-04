@@ -38,6 +38,47 @@ GRANT SELECT (file_name, report_type, bureau_detected, analysis_status, estimate
   ON public.credit_report_uploads TO authenticated;
 GRANT SELECT (analysis_result) ON public.credit_report_uploads TO paige_credit_report_projector;
 
+CREATE FUNCTION paige_credit_report_private.report_label(value jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog
+AS $body$
+  SELECT CASE WHEN jsonb_typeof(value) = 'string' THEN
+    NULLIF(left(regexp_replace(regexp_replace(value #>> '{}', '[[:cntrl:]]', ' ', 'g'),
+      '([0-9][[:space:].-]?){5,}', '[redacted]', 'g'), 120), '')
+  END
+$body$;
+
+CREATE FUNCTION paige_credit_report_private.report_token(value jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog
+AS $body$
+  SELECT CASE WHEN jsonb_typeof(value) = 'string'
+    AND value #>> '{}' ~ '^[[:alpha:]][[:alpha:]_ /-]{0,39}$' THEN value #>> '{}'
+  END
+$body$;
+
+CREATE FUNCTION paige_credit_report_private.report_date(value jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog
+AS $body$
+  SELECT CASE WHEN jsonb_typeof(value) = 'string'
+    AND value #>> '{}' ~ '^([0-9]{4}-[0-9]{2}(-[0-9]{2})?|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})$'
+    THEN value #>> '{}'
+  END
+$body$;
+
+CREATE FUNCTION paige_credit_report_private.report_number(value jsonb)
+RETURNS numeric LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog
+AS $body$
+  SELECT CASE WHEN jsonb_typeof(value) = 'number' THEN
+    CASE WHEN abs((value #>> '{}')::numeric) <= 1000000000000 THEN (value #>> '{}')::numeric END
+  END
+$body$;
+
+REVOKE ALL ON FUNCTION paige_credit_report_private.report_label(jsonb),
+  paige_credit_report_private.report_token(jsonb), paige_credit_report_private.report_date(jsonb),
+  paige_credit_report_private.report_number(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION paige_credit_report_private.report_label(jsonb),
+  paige_credit_report_private.report_token(jsonb), paige_credit_report_private.report_date(jsonb),
+  paige_credit_report_private.report_number(jsonb) TO authenticated;
+
 -- security-invoker-exempt: the private view owner is NOLOGIN, NOBYPASSRLS and not the table owner.
 CREATE VIEW paige_credit_report_private.visible_report
 WITH (security_invoker = false, security_barrier = true) AS
@@ -50,10 +91,10 @@ SELECT upload.id, upload.user_id, upload.file_name, upload.report_type, upload.b
          THEN jsonb_build_object(
            'payment_history_summary', CASE WHEN jsonb_typeof(upload.analysis_result->'payment_history_summary') = 'object'
              THEN jsonb_build_object(
-               'total_accounts', upload.analysis_result#>'{payment_history_summary,total_accounts}',
-               'accounts_in_good_standing', upload.analysis_result#>'{payment_history_summary,accounts_in_good_standing}',
-               'accounts_with_issues', upload.analysis_result#>'{payment_history_summary,accounts_with_issues}',
-               'on_time_percentage', upload.analysis_result#>'{payment_history_summary,on_time_percentage}'
+               'total_accounts', paige_credit_report_private.report_number(upload.analysis_result#>'{payment_history_summary,total_accounts}'),
+               'accounts_in_good_standing', paige_credit_report_private.report_number(upload.analysis_result#>'{payment_history_summary,accounts_in_good_standing}'),
+               'accounts_with_issues', paige_credit_report_private.report_number(upload.analysis_result#>'{payment_history_summary,accounts_with_issues}'),
+               'on_time_percentage', paige_credit_report_private.report_number(upload.analysis_result#>'{payment_history_summary,on_time_percentage}')
              ) END,
            'negative_items', negative_items.rows,
            'positive_accounts', positive_accounts.rows,
@@ -64,24 +105,30 @@ SELECT upload.id, upload.user_id, upload.file_name, upload.report_type, upload.b
 FROM public.credit_report_uploads AS upload
 CROSS JOIN LATERAL (
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-    'category', COALESCE(entry->>'category', 'unknown'),
-    'creditor_name', entry->'creditor_name',
+    'category', COALESCE(paige_credit_report_private.report_token(entry->'category'), 'unknown'),
+    'creditor_name', paige_credit_report_private.report_label(entry->'creditor_name'),
     'account_number_masked', CASE WHEN length(masked_digits) >= 4 THEN '****' || right(masked_digits, 4) END,
-    'amount', entry->'amount', 'date_reported', entry->'date_reported',
-    'bureau', entry->'bureau', 'status', entry->'status',
-    'estimated_score_impact', entry->'estimated_score_impact'
+    'amount', paige_credit_report_private.report_number(entry->'amount'),
+    'date_reported', paige_credit_report_private.report_date(entry->'date_reported'),
+    'bureau', paige_credit_report_private.report_token(entry->'bureau'),
+    'status', paige_credit_report_private.report_token(entry->'status'),
+    'estimated_score_impact', paige_credit_report_private.report_number(entry->'estimated_score_impact')
   ) ORDER BY position), '[]'::jsonb) AS rows
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(upload.analysis_result->'negative_items') = 'array'
     THEN upload.analysis_result->'negative_items' ELSE '[]'::jsonb END) WITH ORDINALITY AS items(entry, position)
-  CROSS JOIN LATERAL (SELECT regexp_replace(entry->>'account_number_masked', '[^0-9]', '', 'g') AS masked_digits) AS mask
+  CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(entry->'account_number_masked') = 'string'
+    THEN regexp_replace(entry->>'account_number_masked', '[^0-9]', '', 'g') END AS masked_digits) AS mask
   WHERE jsonb_typeof(entry) = 'object'
 ) AS negative_items
 CROSS JOIN LATERAL (
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-    'creditor', entry->'creditor', 'account_type', COALESCE(entry->>'account_type', 'unknown'),
-    'balance', entry->'balance', 'credit_limit', entry->'credit_limit',
-    'utilization', entry->'utilization', 'payment_status', entry->'payment_status',
-    'account_age_months', entry->'account_age_months'
+    'creditor', paige_credit_report_private.report_label(entry->'creditor'),
+    'account_type', COALESCE(paige_credit_report_private.report_token(entry->'account_type'), 'unknown'),
+    'balance', paige_credit_report_private.report_number(entry->'balance'),
+    'credit_limit', paige_credit_report_private.report_number(entry->'credit_limit'),
+    'utilization', paige_credit_report_private.report_number(entry->'utilization'),
+    'payment_status', paige_credit_report_private.report_token(entry->'payment_status'),
+    'account_age_months', paige_credit_report_private.report_number(entry->'account_age_months')
   ) ORDER BY position), '[]'::jsonb) AS rows
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(upload.analysis_result->'positive_accounts') = 'array'
     THEN upload.analysis_result->'positive_accounts' ELSE '[]'::jsonb END) WITH ORDINALITY AS items(entry, position)
@@ -89,7 +136,9 @@ CROSS JOIN LATERAL (
 ) AS positive_accounts
 CROSS JOIN LATERAL (
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-    'creditor_name', entry->'creditor_name', 'date', entry->'date', 'bureau', entry->'bureau'
+    'creditor_name', paige_credit_report_private.report_label(entry->'creditor_name'),
+    'date', paige_credit_report_private.report_date(entry->'date'),
+    'bureau', paige_credit_report_private.report_token(entry->'bureau')
   ) ORDER BY position), '[]'::jsonb) AS rows
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(upload.analysis_result->'hard_inquiries') = 'array'
     THEN upload.analysis_result->'hard_inquiries' ELSE '[]'::jsonb END) WITH ORDINALITY AS items(entry, position)
@@ -97,7 +146,10 @@ CROSS JOIN LATERAL (
 ) AS hard_inquiries
 CROSS JOIN LATERAL (
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-    'type', entry->'type', 'filed_date', entry->'filed_date', 'amount', entry->'amount', 'status', entry->'status'
+    'type', paige_credit_report_private.report_token(entry->'type'),
+    'filed_date', paige_credit_report_private.report_date(entry->'filed_date'),
+    'amount', paige_credit_report_private.report_number(entry->'amount'),
+    'status', paige_credit_report_private.report_token(entry->'status')
   ) ORDER BY position), '[]'::jsonb) AS rows
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(upload.analysis_result->'public_records') = 'array'
     THEN upload.analysis_result->'public_records' ELSE '[]'::jsonb END) WITH ORDINALITY AS items(entry, position)

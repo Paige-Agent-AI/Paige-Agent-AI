@@ -12,7 +12,7 @@
 -- ============================================================================
 BEGIN;
 
-SELECT plan(35);
+SELECT plan(36);
 
 -- Production's API-role grants are reproduced in the rebuilt database by the database-contract job
 -- (scripts/ci/reproduce-production-grants.mjs), so this proof exercises the policies as production
@@ -254,7 +254,7 @@ SELECT set_config('request.jwt.claims', '', true);
 -- deliberately puts an unmasked source number in the legacy "masked" field.
 UPDATE public.credit_report_uploads
    SET analysis_status = 'completed',
-       analysis_result = '{"negative_items":[{"category":"collection","amount":42,"account_number_masked":"1234567890","notes":"private fixture narrative"}],"positive_accounts":[{"creditor":"Fixture","balance":23,"account_number":"000011112222"}],"provider_payload":"private fixture payload"}'
+       analysis_result = '{"payment_history_summary":{"total_accounts":["private fixture nested summary"]},"negative_items":[{"category":"collection","amount":{"private":"nested amount"},"account_number_masked":"1234567890","creditor_name":{"private":"nested name"},"notes":"private fixture narrative"}],"positive_accounts":[{"creditor":"Fixture","balance":23,"account_number":"000011112222"}],"provider_payload":"private fixture payload"}'
  WHERE file_name = 'u3.pdf';
 
 SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-000000000e02","role":"authenticated"}', true);
@@ -275,8 +275,17 @@ SELECT ok((SELECT analysis_result#>>'{negative_items,0,account_number_masked}' =
                   AND analysis_result::text NOT LIKE '%1234567890%'
                   AND analysis_result::text NOT LIKE '%000011112222%'
                   AND analysis_result::text NOT LIKE '%private fixture%'
+                  AND analysis_result#>'{negative_items,0,amount}' = 'null'::jsonb
+                  AND analysis_result#>'{negative_items,0,creditor_name}' = 'null'::jsonb
+                  AND analysis_result#>'{payment_history_summary,total_accounts}' = 'null'::jsonb
            FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
-  'the active coach sees structured detail and last four digits only');
+  'the active coach sees typed structured detail and last four digits only');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::int FROM public.credit_report_upload_details WHERE file_name = 'u3.pdf'),
+  1, 'the upload tenant admin retains detail access through original row policy');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claims', '{"sub":"a5520000-0000-0000-0000-0000000000b1","role":"authenticated"}', true);

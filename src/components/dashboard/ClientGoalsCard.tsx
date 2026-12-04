@@ -79,7 +79,7 @@ export function ClientGoalsCard({ clientUserId, canEdit = true }: ClientGoalsCar
           .maybeSingle(),
         supabase
           .from("client_goals" as any)
-          .select("*")
+          .select("id, goal_category, goal_description, target_amount, target_date, status, progress_notes, created_at")
           .eq("user_id", clientUserId)
           .order("created_at", { ascending: false }),
       ]);

@@ -18,11 +18,10 @@ BEGIN;
 ALTER TABLE public.user_roles DROP CONSTRAINT IF EXISTS user_roles_role_not_retired_title_role;
 ALTER TABLE public.tenant_members DROP CONSTRAINT IF EXISTS tenant_members_role_not_retired_title_role;
 
-SELECT plan(9);
+SELECT plan(10);
 
--- Production's API-role grants are reproduced in the rebuilt database by the database-contract job
--- (scripts/ci/reproduce-production-grants.mjs), so this proof exercises the policies as production
--- would, with no grants of its own.
+-- The native database-contract job replays the role grants from source. This
+-- proof provides no grants of its own and runs each check as the real caller.
 
 DO $$
 DECLARE
@@ -50,8 +49,9 @@ BEGIN
     (_t, _coach, _act, 'active'),
     (_t, _coach, _inact, 'inactive');
 
-  INSERT INTO public.client_goals (user_id, goal_category) VALUES
-    (_act, 'other'), (_inact, 'other');
+  INSERT INTO public.client_goals (id, user_id, goal_category) VALUES
+    ('a1100000-0000-0000-0000-0000000010a1', _act, 'other'),
+    ('a1100000-0000-0000-0000-0000000010b1', _inact, 'other');
   INSERT INTO public.credit_predictions (user_id, prediction_type, title, description) VALUES
     (_act,   'inquiry_strategy', 's11', 's11'),
     (_inact, 'inquiry_strategy', 's11', 's11');
@@ -73,8 +73,8 @@ SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
-  SELECT count(*) INTO _a FROM public.client_goals WHERE user_id = 'a1100000-0000-0000-0000-0000000000a1';
-  SELECT count(*) INTO _i FROM public.client_goals WHERE user_id = 'a1100000-0000-0000-0000-0000000000b1';
+  SELECT count(id) INTO _a FROM public.client_goals WHERE user_id = 'a1100000-0000-0000-0000-0000000000a1';
+  SELECT count(id) INTO _i FROM public.client_goals WHERE user_id = 'a1100000-0000-0000-0000-0000000000b1';
   IF _a <> 0 OR _i <> 0 THEN RAISE EXCEPTION 'S11 client_goals SELECT: active=% inactive=% (want 0,0)', _a, _i; END IF;
 END $$;
 RESET ROLE;
@@ -86,15 +86,61 @@ SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _n int;
 BEGIN
-  UPDATE public.client_goals SET progress_notes = 's11' WHERE user_id = 'a1100000-0000-0000-0000-0000000000b1';
+  UPDATE public.client_goals SET progress_notes = 's11', status = 'active'
+    WHERE id = 'a1100000-0000-0000-0000-0000000010b1';
   GET DIAGNOSTICS _n = ROW_COUNT;
   IF _n <> 0 THEN RAISE EXCEPTION 'S11 client_goals UPDATE: inactive rows updated=% (want 0)', _n; END IF;
-  UPDATE public.client_goals SET progress_notes = 's11' WHERE user_id = 'a1100000-0000-0000-0000-0000000000a1';
+  UPDATE public.client_goals SET progress_notes = 's11', status = 'active'
+    WHERE id = 'a1100000-0000-0000-0000-0000000010a1';
   GET DIAGNOSTICS _n = ROW_COUNT;
   IF _n <> 0 THEN RAISE EXCEPTION 'S11 client_goals UPDATE: active rows updated=% (want 0)', _n; END IF;
 END $$;
 RESET ROLE;
 SELECT ok(true, 'client_goals UPDATE: no assignment changes goals, active or inactive');
+
+-- The real customer can read the card's projection and edit status/notes by id.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a1100000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE _goal record; _n int;
+BEGIN
+  IF has_table_privilege(current_user, 'public.client_goals', 'SELECT')
+     OR has_table_privilege(current_user, 'public.client_goals', 'UPDATE')
+     OR has_column_privilege(current_user, 'public.client_goals', 'updated_at', 'SELECT')
+     OR has_column_privilege(current_user, 'public.client_goals', 'user_id', 'UPDATE') THEN
+    RAISE EXCEPTION 'S11 goal ACL exceeds the customer projection';
+  END IF;
+  SELECT id, goal_category, goal_description, target_amount, target_date,
+         status, progress_notes, created_at INTO _goal
+    FROM public.client_goals WHERE user_id = 'a1100000-0000-0000-0000-0000000000a1'
+    ORDER BY created_at DESC;
+  IF NOT FOUND OR _goal.id <> 'a1100000-0000-0000-0000-0000000010a1' THEN
+    RAISE EXCEPTION 'S11 own goal was not readable with the card projection';
+  END IF;
+  UPDATE public.client_goals SET status = 'achieved', progress_notes = 's11 own note'
+    WHERE id = _goal.id;
+  GET DIAGNOSTICS _n = ROW_COUNT;
+  IF _n <> 1 THEN RAISE EXCEPTION 'S11 own goal could not be edited'; END IF;
+  IF EXISTS (SELECT 1 FROM public.client_goals WHERE id = 'a1100000-0000-0000-0000-0000000010b1') THEN
+    RAISE EXCEPTION 'S11 unrelated goal was visible to a customer';
+  END IF;
+  UPDATE public.client_goals SET progress_notes = 's11 attempted cross-customer edit'
+    WHERE id = 'a1100000-0000-0000-0000-0000000010b1';
+  GET DIAGNOSTICS _n = ROW_COUNT;
+  IF _n <> 0 THEN RAISE EXCEPTION 'S11 unrelated goal was editable by a customer'; END IF;
+  BEGIN
+    UPDATE public.client_goals SET user_id = 'a1100000-0000-0000-0000-0000000000b1'
+      WHERE id = _goal.id;
+    RAISE EXCEPTION 'S11 owner could rewrite the goal subject';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+RESET ROLE;
+SELECT ok(true, 'client_goals: own card projection and edit work, with foreign and subject-change denial');
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a1100000-0000-0000-0000-0000000000c1","role":"authenticated"}', true);
 
 -- Finance rows (credit predictions, funding outcomes, outreach drafts) carry no business, so no
 -- assignment opens them, active or inactive (20270505000000).

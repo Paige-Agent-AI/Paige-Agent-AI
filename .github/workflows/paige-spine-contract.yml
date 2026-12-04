@@ -444,6 +444,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_engagement_evidence_read.sql
       - name: Operations delivery submission and review contracts
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_delivery_submissions.sql
 
       - name: Operations Delivery current item authorization (rolled back)
@@ -463,10 +464,12 @@ jobs:
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_delivery_artifact_read.sql
 
       - name: Operations nominated reviewer discovery (rolled back)
+        id: delivery_reviewer_discovery_proof
         if: ${{ !cancelled() }}
         run: psql --dbname=postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f supabase/tests/operations_delivery_review_discovery.sql
 
       - name: Operations reviewer discovery real source-change races
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' && steps.delivery_reviewer_discovery_proof.outcome == 'success' }}
         env:
           OPERATIONS_DISCOVERY_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node scripts/proof/operations-review-discovery-concurrency.mjs

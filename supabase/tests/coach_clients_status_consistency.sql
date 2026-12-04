@@ -179,18 +179,14 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.assert_s11_finance_reads_closed();
 RESET ROLE;
 
--- Exercise the original row policies even when the real API role has no SQL read
--- grant. This non-login role inherits authenticated policy membership and can
--- only select each subject key inside this rolled-back test.
-CREATE ROLE s11_finance_policy_probe NOLOGIN INHERIT NOBYPASSRLS IN ROLE authenticated;
--- A PostgreSQL 16 non-superuser role creator cannot SET its new role by default.
-GRANT s11_finance_policy_probe TO SESSION_USER WITH SET TRUE;
-GRANT SELECT (user_id) ON public.credit_predictions TO s11_finance_policy_probe;
-GRANT SELECT (user_id) ON public.funding_application_outcomes TO s11_finance_policy_probe;
-GRANT SELECT (client_user_id) ON public.outreach_drafts TO s11_finance_policy_probe;
+-- Exercise the original row policies even when the real native role has no SQL read
+-- grant. Each subject-only grant exists only in this test session, inside a savepoint.
+-- Roll it back before reporting the TAP result or testing the actual caller again.
 
 -- 3. credit_predictions SELECT
-SET LOCAL ROLE s11_finance_policy_probe;
+SAVEPOINT s11_finance_policy_acl;
+GRANT SELECT (user_id) ON public.credit_predictions TO authenticated;
+SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
@@ -199,10 +195,14 @@ BEGIN
   IF _a <> 0 OR _i <> 0 THEN RAISE EXCEPTION 'S11 credit_predictions SELECT: active=% inactive=% (want 0,0)', _a, _i; END IF;
 END $$;
 RESET ROLE;
+ROLLBACK TO SAVEPOINT s11_finance_policy_acl;
+RELEASE SAVEPOINT s11_finance_policy_acl;
 SELECT ok(true, 'credit_predictions SELECT: no assignment opens predictions, active or inactive');
 
 -- 4. funding_application_outcomes SELECT
-SET LOCAL ROLE s11_finance_policy_probe;
+SAVEPOINT s11_finance_policy_acl;
+GRANT SELECT (user_id) ON public.funding_application_outcomes TO authenticated;
+SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
@@ -211,6 +211,8 @@ BEGIN
   IF _a <> 0 OR _i <> 0 THEN RAISE EXCEPTION 'S11 funding_application_outcomes SELECT: active=% inactive=% (want 0,0)', _a, _i; END IF;
 END $$;
 RESET ROLE;
+ROLLBACK TO SAVEPOINT s11_finance_policy_acl;
+RELEASE SAVEPOINT s11_finance_policy_acl;
 SELECT ok(true, 'funding_application_outcomes SELECT: no assignment opens outcomes, active or inactive');
 
 -- 5. funding_application_outcomes INSERT
@@ -236,7 +238,9 @@ RESET ROLE;
 SELECT ok(true, 'funding_application_outcomes INSERT: refused for active and inactive assignments');
 
 -- 6. outreach_drafts SELECT
-SET LOCAL ROLE s11_finance_policy_probe;
+SAVEPOINT s11_finance_policy_acl;
+GRANT SELECT (client_user_id) ON public.outreach_drafts TO authenticated;
+SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _a int; _i int;
 BEGIN
@@ -245,6 +249,8 @@ BEGIN
   IF _a <> 0 OR _i <> 0 THEN RAISE EXCEPTION 'S11 outreach_drafts SELECT: active=% inactive=% (want 0,0)', _a, _i; END IF;
 END $$;
 RESET ROLE;
+ROLLBACK TO SAVEPOINT s11_finance_policy_acl;
+RELEASE SAVEPOINT s11_finance_policy_acl;
 SELECT ok(true, 'outreach_drafts SELECT: no assignment opens drafts, active or inactive');
 
 -- 7. outreach_drafts INSERT
@@ -276,7 +282,9 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.assert_s11_finance_reads_closed();
 RESET ROLE;
 
-SET LOCAL ROLE s11_finance_policy_probe;
+SAVEPOINT s11_finance_policy_acl;
+GRANT SELECT (user_id) ON public.credit_predictions TO authenticated;
+SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _i int;
 BEGIN
@@ -284,9 +292,13 @@ BEGIN
   IF _i <> 0 THEN RAISE EXCEPTION 'S11 reactivation: credit_predictions visible=% (want 0)', _i; END IF;
 END $$;
 RESET ROLE;
+ROLLBACK TO SAVEPOINT s11_finance_policy_acl;
+RELEASE SAVEPOINT s11_finance_policy_acl;
 SELECT ok(true, 'reactivating an assignment does not open credit_predictions');
 
-SET LOCAL ROLE s11_finance_policy_probe;
+SAVEPOINT s11_finance_policy_acl;
+GRANT SELECT (client_user_id) ON public.outreach_drafts TO authenticated;
+SET LOCAL ROLE authenticated;
 DO $$
 DECLARE _i int;
 BEGIN
@@ -294,6 +306,8 @@ BEGIN
   IF _i <> 0 THEN RAISE EXCEPTION 'S11 reactivation: outreach_drafts visible=% (want 0)', _i; END IF;
 END $$;
 RESET ROLE;
+ROLLBACK TO SAVEPOINT s11_finance_policy_acl;
+RELEASE SAVEPOINT s11_finance_policy_acl;
 SELECT ok(true, 'reactivating an assignment does not open outreach_drafts');
 
 SELECT * FROM finish();

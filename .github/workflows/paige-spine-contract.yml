@@ -1134,12 +1134,14 @@ jobs:
       # `<> 'none'` guard — while a bearer row with no tokens and a url row with no endpoint both stay
       # configured:false (fail-closed preserved).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_url_auth_configured.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — consent is bound to the LOADED endpoint (INT-078, migration 20270327000000).
       # Proves get_mcp_connection_secret returns endpoint_hash, and verify_mcp_connection_approval refuses
       # endpoint_load_mismatch when the loaded endpoint differs from the approved one EVEN THOUGH the row's
       # current endpoint still matches (the load-bearing TOCTOU catch), keeps endpoint_changed for a moved
       # row, and refuses loaded_endpoint_hash_required when the required loaded hash is NULL/empty.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_endpoint_load_binding.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — owner_only visibility is caller-authority enforced (INT-082/INT-089,
       # migration 20270328000000). Proves get_mcp_connection_secret returns `visibility` (and STILL
       # returns endpoint_hash — the 4th replace did not drop INT-078), and that the single mapping
@@ -1148,6 +1150,7 @@ jobs:
       # holds NOTHING for an ordinary member (even one carrying a global staff role — §59 trap), a NULL
       # actor (no service-role bypass), and a different tenant's owner (§9).
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_gateway_owner_only_visibility.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — the endpoint setter (INT-099, migration 20270330000000). Proves the
       # re-bind invariant (a changed endpoint never inherits the old secret; approvals revoked through
       # the setter; A→B→A no resurrection), the mcp.connections.manage capability gate (owner/tenant-admin
@@ -1200,6 +1203,7 @@ jobs:
       # 5c6a8a0ab: without roles/tables every assertion errors, and only ON_ERROR_STOP
       # converts that into a red). ON_ERROR_STOP is set at the step level, as here.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/systems_check_runner_read_grants.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - name: Systems Check saved-source integrity (47 assertions; rolled back)
         run: supabase test db supabase/tests/systems_check_source_integrity.sql
       # There must be exactly ONE public.record_capability_run (migration 20270411090000).

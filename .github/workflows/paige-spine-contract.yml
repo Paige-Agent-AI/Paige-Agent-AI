@@ -746,6 +746,7 @@ jobs:
       - run: supabase test db supabase/tests/customer_invitation_operation.sql
         if: ${{ !cancelled() }}
       - run: supabase test db supabase/tests/customer_invitation_delivery.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/customer_invitation_catalogue.sql
         if: ${{ !cancelled() }}
       # E09 Agreements: a customer lists, opens-to-sign and downloads only their own Sales Agreements;
@@ -912,23 +913,36 @@ jobs:
       # that ordinary browser callers cannot use generic provisioning or cross-user status reads,
       # and that the fixed offer/atomic fulfillment functions retain their least-privilege grants.
       - run: supabase test db supabase/tests/solo_beta_authz_hardening.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_offer_boundary.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_offer.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_trial_attempt.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_signup_intake.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_signup_owner.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_checkout_event.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_workspace.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_meet_live.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_protected_workspace_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/solo_beta_welcome_lifecycle.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # EXP00 live-incident regression: the REAL claim→fulfill sequence must
       # complete end-to-end (the ambiguous reference_id broke the first-ever
       # real fulfillment; this drives the exact webhook call shape).
       - run: supabase test db supabase/tests/solo_beta_fulfill_qualified_returning.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Platform-issued promotional Solo access is a separate service-only lane:
       # no Stripe binding, one explicit grant, one workspace, and retry-safe receipts.
       - run: supabase test db supabase/tests/promotional_solo_grant.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Layer C · C5 slice 2 — the companion-mint trigger's column contract + idempotency, the
       # cancellation-sync (reject/skip → cancelled, never clobbering an executed act), the direct-approve
       # guard (an orchestration approval reaches approved only via the executor's act_outcome stamp), and the
@@ -947,6 +961,7 @@ jobs:
       - run: supabase test db supabase/tests/paige_dispatch_crash_recovery.sql
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: supabase test db supabase/tests/resend_receipt_reliability.sql
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       - run: node scripts/proof/resend-receipt-concurrency.mjs
         env:
           RECEIPT_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
@@ -1241,6 +1256,7 @@ jobs:
         if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # The OAuth flow must refuse the REST facet, or it overwrites an unrecoverable API key.
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/mcp_oauth_refuses_the_rest_facet.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        if: ${{ !cancelled() && steps.native_source_baseline.outcome == 'success' }}
       # Connected MCP Gateway — Slice ② OAuth GRANT WRITER (migration 20270333000000): complete_mcp_oauth_grant
       # re-keys a 'none' shell to oauth (tokens ENCRYPTED, granted scopes recorded, status→pending_verification,
       # config_generation BUMPED, routing facts returned, loader round-trips); §9/§59 refuses a cross-tenant

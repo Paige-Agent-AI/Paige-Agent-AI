@@ -7,7 +7,7 @@ MATERIAL_FLOW_CHANGE: YES: Restores the existing authorized read on a source-bui
 FLOW_PROTOTYPE: UNVERIFIED: The existing design and actions were examined in source. Authenticated browser execution remains open.
 PURPOSE_AUDIENCE_PRIMARY_ACTION: PASS: Staff read authorized memory in the workspace they selected.
 VISUAL_DIRECTION: PASS: Existing panels, labels, components and layout carry the same presentation.
-AUTOMATED_EVIDENCE: PASS: PostgreSQL 16 loopback reproduced the baseline missing grant and passed 18 original and additional assertions with synthetic identity and membership helpers.
+AUTOMATED_EVIDENCE: PASS: PostgreSQL 16 loopback reproduced the initial missing grant and the hosted explicit-actor helper denial. The corrected caller-scoped policy passed 19 original and additional assertions with synthetic identity and membership helpers.
 STATIC_EVIDENCE: PASS: Independent review of the exact migration, test and query changes confirmed the seven-column projection, original row policies and denial controls.
 RENDERED_EVIDENCE: UNVERIFIED: The candidate has not been exercised in an authenticated rendered session.
 BEHAVIORAL_EVIDENCE: UNVERIFIED: Local PostgreSQL checked reads and denials. The UI sequence requires a signed-in environment.
@@ -35,7 +35,7 @@ ACCEPTANCE_CRITERIA: Authorized staff see the expected records after selecting a
 MOTION_PURPOSE: NONE: The query and policy correction adds no motion.
 PROTECTED_SEAMS: Original memory writes, tenant immutability, role and assignment boundaries, and the portal's existing projected context.
 
-INTERNAL_BUILD_IDENTITY: f59961c3ca2d6955d2684c84113f62cd5eeb7380; deployment=isolated-postgresql16-client-memory; environment=local; migrations=PROOF_OWED(Hosted replay of 20271204001000_native_client_memory_read); edge=NOT_APPLICABLE; evidence=supabase/tests/client_memory_tenant_scope.sql
+INTERNAL_BUILD_IDENTITY: 8e4154ff03aa45843adbf6fb258528f292b2b725; deployment=isolated-postgresql16-client-memory; environment=local; migrations=PROOF_OWED(Hosted replay of 20271204001000_native_client_memory_read); edge=NOT_APPLICABLE; evidence=supabase/tests/client_memory_tenant_scope.sql
 RELEASE_CHANNEL: development: Exact source and synthetic PostgreSQL role proof.
 RELEASE_CLASSIFICATION: internal-only: Native Client Memory read qualification.
 CUSTOMER_RELEASE_IDENTITY: none: Internal development qualification.

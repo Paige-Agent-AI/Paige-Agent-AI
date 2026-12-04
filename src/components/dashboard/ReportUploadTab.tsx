@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -97,55 +97,98 @@ interface CreditAnalysisResponse {
 
 interface ReportUpload {
   id: string;
-  user_id: string;
-  uploaded_by: string;
   report_type: string;
   bureau_detected: string | null;
   file_name: string;
-  file_path?: string;
   analysis_status: string;
-  analysis_result: AnalysisResult | null;
-  negative_items_extracted: NegativeItem[] | null;
-  positive_accounts_extracted: PositiveAccount[] | null;
-  profile_summary: string | null;
   estimated_score_impact: number | null;
-  error_message: string | null;
   created_at: string;
+  last_analyzed_at: string | null;
 }
+
+type ReportAnalysis = Pick<AnalysisResult, "payment_history_summary" | "hard_inquiries" | "public_records"> & {
+  negative_items: Omit<NegativeItem, "notes" | "is_disputable" | "dispute_reason_suggestion" | "date_of_occurrence">[];
+  positive_accounts: Omit<PositiveAccount, "is_open" | "opened_date">[];
+};
 
 interface ReportUploadTabProps {
   clientUserId?: string;
 }
 
 export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
-  const [uploads, setUploads] = useState<ReportUpload[]>([]);
+  const [history, setHistory] = useState<{ scope: string | undefined; rows: ReportUpload[]; failed: boolean } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState<string | null>(null);
-  const [selectedUpload, setSelectedUpload] = useState<ReportUpload | null>(null);
+  const [selection, setSelection] = useState<string | null>(null);
+  const [details, setDetails] = useState<{
+    scope: string | undefined;
+    id: string;
+    analyzedAt: string | null;
+    result: ReportAnalysis | null;
+    failed: boolean;
+  } | null>(null);
   // [§194] generatingDispute state removed.
   const [deletingUpload, setDeletingUpload] = useState<string | null>(null);
+  const historyRequest = useRef(0);
+  const scopedHistory = history?.scope === clientUserId ? history : null;
+  const uploads = scopedHistory?.rows ?? [];
+  const selectedMetadata = uploads.find((upload) => upload.id === selection) ?? uploads[0];
+  const selectedId = selectedMetadata?.id;
+  const selectedStatus = selectedMetadata?.analysis_status;
+  const selectedAnalyzedAt = selectedMetadata?.last_analyzed_at ?? null;
+  const scopedDetails = details && details.scope === clientUserId && details.id === selectedId
+    && details.analyzedAt === selectedAnalyzedAt ? details : null;
+  const selectedUpload = selectedMetadata && scopedDetails
+    ? { ...selectedMetadata, analysis_result: scopedDetails.result }
+    : null;
 
   const fetchUploads = useCallback(async () => {
+    const request = ++historyRequest.current;
     const userId = clientUserId || (await supabase.auth.getUser()).data.user?.id;
-    if (!userId) return;
+    if (!userId) {
+      if (request === historyRequest.current) setHistory({ scope: clientUserId, rows: [], failed: true });
+      return;
+    }
 
     const { data, error } = await supabase
       .from('credit_report_uploads')
-      .select('*')
+      .select('id, report_type, bureau_detected, file_name, analysis_status, estimated_score_impact, created_at, last_analyzed_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false });
 
-    if (!error && data) {
-      setUploads(data as unknown as ReportUpload[]);
-      if (data.length > 0 && !selectedUpload) {
-        setSelectedUpload(data[0] as unknown as ReportUpload);
-      }
+    if (request === historyRequest.current) {
+      setHistory({ scope: clientUserId, rows: error ? [] : data ?? [], failed: !!error });
     }
-  }, [clientUserId, selectedUpload]);
+  }, [clientUserId]);
 
   useEffect(() => {
-    fetchUploads();
+    void fetchUploads();
+    return () => { historyRequest.current += 1; };
   }, [fetchUploads]);
+
+  useEffect(() => {
+    if (!selectedId || selectedStatus !== 'completed') return;
+
+    const controller = new AbortController();
+    void supabase
+      .from('credit_report_upload_details')
+      .select('analysis_result')
+      .eq('id', selectedId)
+      .abortSignal(controller.signal)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!controller.signal.aborted) {
+          setDetails({
+            scope: clientUserId,
+            id: selectedId,
+            analyzedAt: selectedAnalyzedAt,
+            result: (data?.analysis_result ?? null) as unknown as ReportAnalysis | null,
+            failed: !!error || !data?.analysis_result,
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [clientUserId, selectedId, selectedStatus, selectedAnalyzedAt]);
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -326,8 +369,8 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
       }
 
       // Clear selection if this was the selected upload
-      if (selectedUpload?.id === upload.id) {
-        setSelectedUpload(null);
+      if (selectedId === upload.id) {
+        setSelection(null);
       }
 
       toast.success('Report and all related data deleted');
@@ -401,6 +444,10 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
         </div>
       </Card>
 
+      {scopedHistory?.failed && (
+        <p role="alert" className="text-sm text-muted-foreground">Report history couldn’t be read.</p>
+      )}
+
       {/* Upload History */}
       {uploads.length > 0 && (
         <Card className="p-4 bg-card border-border">
@@ -409,9 +456,9 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
             {uploads.map((upload) => (
               <div
                 key={upload.id}
-                onClick={() => upload.analysis_status === 'completed' && setSelectedUpload(upload)}
+                onClick={() => upload.analysis_status === 'completed' && setSelection(upload.id)}
                 className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-colors ${
-                  selectedUpload?.id === upload.id
+                  selectedId === upload.id
                     ? 'border-accent bg-accent/5'
                     : 'border-border hover:border-accent/30'
                 }`}
@@ -489,6 +536,9 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
       )}
 
       {/* Analysis Results */}
+      {scopedDetails?.failed && (
+        <p role="alert" className="text-sm text-muted-foreground">Saved report analysis couldn’t be read.</p>
+      )}
       {selectedUpload?.analysis_status === 'completed' && selectedUpload.analysis_result && (
         <div className="space-y-6">
           {/* Summary Card */}
@@ -514,12 +564,6 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
                 </div>
               )}
             </div>
-            {selectedUpload.profile_summary && (
-              <p className="text-sm text-muted-foreground leading-relaxed bg-muted/30 p-4 rounded-lg">
-                {selectedUpload.profile_summary}
-              </p>
-            )}
-
             {/* Quick Stats */}
             {selectedUpload.analysis_result.payment_history_summary && (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
@@ -604,19 +648,6 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
                             <p className="text-[10px] text-muted-foreground">score impact</p>
                           </div>
                         </div>
-                        {item.notes && (
-                          <p className="text-xs text-muted-foreground bg-muted/30 p-2 rounded">{item.notes}</p>
-                        )}
-                        {item.is_disputable && item.dispute_reason_suggestion && (
-                          <div className="border-t border-border pt-3">
-                            <p className="text-xs text-muted-foreground">
-                              💡 {item.dispute_reason_suggestion}
-                            </p>
-                            <p className="text-[10px] text-muted-foreground mt-1">
-                              Paige tracks and reports — for filing disputes, use the CFPB's free self-help tools.
-                            </p>
-                          </div>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -752,7 +783,7 @@ export function ReportUploadTab({ clientUserId }: ReportUploadTabProps) {
       )}
 
       {/* Empty State */}
-      {uploads.length === 0 && (
+      {scopedHistory && !scopedHistory.failed && uploads.length === 0 && (
         <Card className="p-12 bg-card border-border text-center">
           <Upload className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
           <h3 className="text-lg font-semibold text-foreground mb-2">No Reports Uploaded Yet</h3>

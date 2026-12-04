@@ -215,16 +215,16 @@ export function CreditReportUploader({ lastAnalyzed, lastBureau, onRefresh, isRe
         });
       }
 
-      const { data: updated } = await supabase
-        .from("credit_report_uploads")
-        .select("bureau_detected, analysis_result")
+      const { data: updated, error: readbackError } = await supabase
+        .from("credit_report_upload_details")
+        .select("bureau_detected, account_count")
         .eq("id", uploadRecord.id)
-        .single();
-
-      const result = updated as any;
-      const totalAccounts = ((result?.analysis_result?.negative_items?.length || 0) + (result?.analysis_result?.positive_accounts?.length || 0));
-
-      setUploadResult({ bureau: result?.bureau_detected || undefined, accounts: totalAccounts });
+        .maybeSingle();
+      const totalAccounts = readbackError ? null : updated?.account_count ?? null;
+      const bureau = !readbackError ? updated?.bureau_detected ?? undefined : undefined;
+      if (totalAccounts !== null) {
+        setUploadResult({ bureau, accounts: totalAccounts });
+      }
 
       queryClient.invalidateQueries({ queryKey: ["credit-factors"] });
       queryClient.invalidateQueries({ queryKey: ["credit-factors-history"] });
@@ -249,7 +249,11 @@ export function CreditReportUploader({ lastAnalyzed, lastBureau, onRefresh, isRe
         }
       } catch { /* non-blocking */ }
 
-      toast.success(`Analysis complete! Found ${totalAccounts} accounts${result?.bureau_detected ? ` from ${result.bureau_detected}` : ""}.`);
+      if (totalAccounts === null) {
+        toast.warning("The report was uploaded. Its saved analysis could not be verified yet.");
+      } else {
+        toast.success(`Analysis complete! Found ${totalAccounts} accounts${bureau ? ` from ${bureau}` : ""}.`);
+      }
     } catch (error: any) {
       console.error("Upload error:", error);
       toast.error(error?.message || "Failed to upload report");

@@ -19084,6 +19084,21 @@ export type Database = {
       }
     }
     Views: {
+      credit_report_upload_details: {
+        Row: {
+          account_count: number | null
+          analysis_result: Json | null
+          analysis_status: string | null
+          bureau_detected: string | null
+          created_at: string | null
+          estimated_score_impact: number | null
+          file_name: string | null
+          id: string | null
+          report_type: string | null
+          user_id: string | null
+        }
+        Relationships: []
+      }
       _bank_rollup: {
         Row: {
           bank_connections: number | null

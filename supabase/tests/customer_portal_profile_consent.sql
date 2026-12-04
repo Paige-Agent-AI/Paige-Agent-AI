@@ -10,13 +10,16 @@
 -- every row class the contact holds is refused (MEDIUM 4); quiet hours say "your time" only for a zone
 -- the send gate can use.
 BEGIN;
-SELECT plan(253);
+SELECT plan(255);
 
--- Production grants these table privileges to authenticated through project default privileges that
--- no migration writes (fact 4: has_column_privilege('authenticated','clients',...,'UPDATE') = true).
--- A replayed local database lacks them, so the RLS and trigger paths below would otherwise die at the
--- grant layer before the code under test runs. Rolled back with everything else; a no-op in CI.
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.clients TO authenticated;
+SELECT ok(NOT has_column_privilege('authenticated','public.clients','paige_shared_context_consent','SELECT')
+  AND NOT has_any_column_privilege('authenticated','public.paige_context_loads','INSERT'),
+  'the native browser cannot read the raw consent column or insert any raw receipt columns');
+-- Isolate original row-policy and trigger assertions with only the old fixture operations.
+-- These privileges exist just inside this synthetic transaction. Consent is read back through the portal.
+GRANT SELECT (first_name),
+  INSERT (tenant_id,created_by,first_name,last_name,status,paige_shared_context_consent),
+  UPDATE (first_name,paige_shared_context_consent), DELETE ON public.clients TO authenticated;
 
 INSERT INTO auth.users(id,aud,role,email,email_confirmed_at,raw_app_meta_data) VALUES
  ('e0961000-0000-4000-8000-000000000001','authenticated','authenticated','consent-owner-a@tests.invalid',now(),'{"comms_provider_execution":"disabled"}'),
@@ -285,14 +288,23 @@ SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity='client_portal' A
 SELECT is(pg_temp.prefs('e0961000-0000-4000-8000-000000000003')#>>'{data_sharing,allowed}','true','the read shows it');
 SELECT is(pg_temp.as_user('e0961000-0000-4000-8000-000000000001',$q$UPDATE public.clients SET paige_shared_context_consent=true WHERE id='e0963000-0000-4000-8000-000000000002' RETURNING to_jsonb(id)$q$)->>'error',
   'SHARED_CONTEXT_CUSTOMER_ONLY: only the client can allow this, from their portal account','the owner cannot turn it on with a raw update');
-SELECT is(pg_temp.as_user('e0961000-0000-4000-8000-000000000001',$q$UPDATE public.clients SET paige_shared_context_consent=false WHERE id='e0963000-0000-4000-8000-000000000001' RETURNING to_jsonb(paige_shared_context_consent)$q$)::text,'false','the owner can still turn it off');
+SELECT is(pg_temp.as_user('e0961000-0000-4000-8000-000000000001',
+  $q$UPDATE public.clients SET paige_shared_context_consent=false WHERE id='e0963000-0000-4000-8000-000000000001' RETURNING to_jsonb(id)$q$) #>> '{}',
+  'e0963000-0000-4000-8000-000000000001','the isolated owner writer can still turn it off without reading the raw consent column');
+SELECT is(pg_temp.prefs('e0961000-0000-4000-8000-000000000003')#>>'{data_sharing,allowed}',
+  'false','the customer portal reads back the persisted consent change');
 SELECT is(pg_temp.as_user(NULL,$q$UPDATE public.clients SET paige_shared_context_consent=true WHERE id='e0963000-0000-4000-8000-000000000002' RETURNING to_jsonb(id)$q$,'service_role')->>'sqlstate','42501','the service role cannot turn it on either');
 SELECT is(pg_temp.as_user('e0961000-0000-4000-8000-000000000001',$q$UPDATE public.clients SET first_name='Samuel' WHERE id='e0963000-0000-4000-8000-000000000002' RETURNING to_jsonb(first_name)$q$)::text,'"Samuel"','other owner edits are unaffected');
 SELECT is(pg_temp.as_user('e0961000-0000-4000-8000-000000000001',$q$INSERT INTO public.clients(tenant_id,created_by,first_name,last_name,status,paige_shared_context_consent) VALUES ('e0962000-0000-4000-8000-000000000001','e0961000-0000-4000-8000-000000000001','Imported','Row','active',true) RETURNING to_jsonb(id)$q$)->>'sqlstate','42501','an INSERT with the flag on is refused too (M4)');
 SELECT ok(pg_temp.as_user('e0961000-0000-4000-8000-000000000001',$q$INSERT INTO public.clients(tenant_id,created_by,first_name,last_name,status) VALUES ('e0962000-0000-4000-8000-000000000001','e0961000-0000-4000-8000-000000000001','Imported','Row','active') RETURNING to_jsonb(id)$q$) ? 'sqlstate' = false,'an INSERT with the default still works');
-SELECT is((SELECT md5(replace(prosrc,'This client hasn''''t allowed this yet. They can turn it on in their portal account.','')) FROM pg_proc WHERE proname='load_contact_context'),
-  '272f696116e42910332b8d09e1155a91','load_contact_context differs from production only in its refusal message');
-SELECT ok((SELECT prosrc FROM pg_proc WHERE proname='load_contact_context') ~ 'They can turn it on in their portal account' AND NOT (SELECT prosrc FROM pg_proc WHERE proname='load_contact_context') ~ 'workspace settings','the message names the real setting');
+-- Native execution retains the historical refusal wording through the public INVOKER wrapper.
+SELECT is((SELECT md5(replace(prosrc,'This client hasn''''t allowed this yet. They can turn it on in their portal account.',''))
+  FROM pg_proc WHERE oid='paige_portal_context_private.load(uuid,text[])'::regprocedure),
+  '2f7026eb954553ede53c3dcf41fa77f2','authoritative native loader body is exact apart from the separately checked refusal message');
+SELECT ok((SELECT prosrc FROM pg_proc WHERE oid='paige_portal_context_private.load(uuid,text[])'::regprocedure)
+  ~ 'They can turn it on in their portal account' AND NOT (SELECT prosrc FROM pg_proc
+  WHERE oid='paige_portal_context_private.load(uuid,text[])'::regprocedure)
+  ~ 'workspace settings','the message names the real setting');
 
 -- ── 16-17. Staff pause and lift ────────────────────────────────────────────────────────────────
 SELECT is(pg_temp.lift('e0961000-0000-4000-8000-000000000001','e0963000-0000-4000-8000-000000000002','sms',false)->>'sqlstate','42501','a staff lift over the customer''s own texts-off is refused');

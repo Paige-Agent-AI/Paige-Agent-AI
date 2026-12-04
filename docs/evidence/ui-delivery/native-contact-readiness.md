@@ -48,3 +48,9 @@ RELEASE_RECOVERY: position=Preserve the verified prior application and database 
 The four changed dashboard components use the existing database and Edge response contracts. The credit-report deletion branch requires the success flag and a string storage path from the original RPC. It retains the same caller, database authority and storage path.
 
 The lockfile-pinned ESLint configuration reproduced 14 errors on the prior source and reported zero errors after these edits. One existing warning remains in the four files. Independent non-author review verified the exact four changed files. Hosted Verify and real signed-in UI validation remain open.
+
+## Portal Doors and Selected Portal Context
+
+The public self and contact entry points preserve their caller and selected relationship. The native executor reads the existing consent decision and records the original receipt under the caller. Its private schema is inaccessible to browser roles. Browser sessions cannot insert a raw receipt. The read path excludes the executor-only consent column from dynamic sources.
+
+The stock PostgreSQL 16.14 loopback proof reproduced the original permission error. The exact draft returned the approved scoped bundle and verified foreign and paused relationship denial, direct private access denial, and receipt ownership. It also preserved the original rule for staff withdrawal and customer authorization. The independent source reviewer verified the migration and isolated fixture grants. Hosted pgTAP and real signed-in Portal verification remain open.

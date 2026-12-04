@@ -183,6 +183,8 @@ RESET ROLE;
 -- grant. This non-login role inherits authenticated policy membership and can
 -- only select each subject key inside this rolled-back test.
 CREATE ROLE s11_finance_policy_probe NOLOGIN INHERIT NOBYPASSRLS IN ROLE authenticated;
+-- A PostgreSQL 16 non-superuser role creator cannot SET its new role by default.
+GRANT s11_finance_policy_probe TO SESSION_USER WITH SET TRUE;
 GRANT SELECT (user_id) ON public.credit_predictions TO s11_finance_policy_probe;
 GRANT SELECT (user_id) ON public.funding_application_outcomes TO s11_finance_policy_probe;
 GRANT SELECT (client_user_id) ON public.outreach_drafts TO s11_finance_policy_probe;

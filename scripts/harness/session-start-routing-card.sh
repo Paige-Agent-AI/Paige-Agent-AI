@@ -30,12 +30,10 @@
 # See .claude/skills/README.md → "Optional: the local session-start routing card".
 cat <<'CARD'
 ── PAIGE HARNESS · routing (advisory — read before editing) ───────────────────
-1. Software task?  → Flow-by-Flow skill first; return the pre-edit frame (§69).
-2. Visible interface?  → paige-ui-design skill → its FIVE composable modules:
-   owner-intent-fidelity · visual-immersive-quality · interaction-geometry-accessibility ·
-   protected-behavior-regression · release-acceptance-evidence
-   (canonical standard: docs/doctrine/paige-ui-delivery-standard.md).
-3. New or materially-changed flow?  → flow-prototype skill before production UI.
+1. Use a qualified Skills Finder or equivalent and apply the strongest relevant skills.
+   Record how the skills were used and what they achieved in the existing work record.
+2. For visible work, apply docs/doctrine/paige-ui-delivery-standard.md using qualified methods.
+3. For a new or materially changed flow, record prototype evidence or the unrun proof boundary.
 4. Every UI PR adds docs/evidence/ui-delivery/<change>.md (TEMPLATE.md). A backend / RPC /
    edge / entitlement / provider change that alters a visible flow: add a
    `Visible-Flow-Impact: yes` commit trailer so CI routes it to the same evidence gate.

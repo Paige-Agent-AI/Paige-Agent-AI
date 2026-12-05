@@ -146,11 +146,7 @@ the *reason*; that skill stays the one home for the *procedure*.
 
 ## Optional: the local session-start routing card
 
-`scripts/harness/session-start-routing-card.sh` (versioned) prints a one-screen advisory card that
-re-states the mandatory routing — Flow-by-Flow → paige-ui-design → its five modules → flow-prototype →
-the evidence record + `Visible-Flow-Impact:` trailer → read the Second Brain → ground in the Master
-Reference. It **enforces nothing** and always exits `0`; the binding routing already lives in
-`AGENTS.md`, `CLAUDE.md` (§69/§00/§BRAIN), and the skills above, which reach every session.
+`scripts/harness/session-start-routing-card.sh` prints an advisory reminder of qualified skill discovery, application and existing UI evidence. The hook always exits `0`. Current repository instructions are in `AGENTS.md`, `CLAUDE.md` and the UI Delivery Standard.
 
 **Why it is not auto-wired repo-wide.** The root `.gitignore` deliberately treats `.claude/settings.json`
 and `.claude/hooks/` as local session state that is **never committed** (see the `.claude/*` block and

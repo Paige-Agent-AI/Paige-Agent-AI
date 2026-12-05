@@ -25,7 +25,7 @@ The vendored core is pinned and read-only. Paige-specific rules in this skill an
 For any visible, interactive, user-flow, domain-contract, or behaviorally significant change, this skill routes to five composable modules organized by evidence area. Each points back to `docs/doctrine/paige-ui-delivery-standard.md` and the references above; none forks a new standard.
 
 1. `paige-owner-intent-fidelity` — the pre-edit Owner Intent & Experience Contract (what must happen, what must NOT happen, what must be preserved, acceptance criteria).
-2. `paige-visual-immersive-quality` — the premium visual bar and purposeful motion, held to Impeccable's craft floor (§00, 2026-09-22).
+2. `paige-visual-immersive-quality` — the project visual-quality bar, measurable design evidence and purposeful motion.
 3. `paige-interaction-geometry-accessibility` — real interaction proof, accessibility, and the four Solo viewports PAIGE-open and closed.
 4. `paige-protected-behavior-regression` — the protected-seam declaration; test every impacted seam, name every unaffected one.
 5. `paige-release-acceptance-evidence` — evidence separated by class with truthful labels; nothing is LIVE because it merely compiles, renders, or passes a structural harness.

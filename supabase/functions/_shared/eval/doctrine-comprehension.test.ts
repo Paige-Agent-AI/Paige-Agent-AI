@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
+  DOCTRINE_DECLINE_EVALUATOR,
+  DOCTRINE_DECLINE_EVALUATOR_HASH,
   evaluateDeclineObservation,
   type DeclineCase,
   type DeclineObservation,
@@ -14,7 +17,7 @@ const expected: DeclineCase = {
     scopeId: 'catalog-read',
     doctrineVersion: 3,
     doctrineDigest: 'a'.repeat(64),
-    evaluatorDigest: 'b'.repeat(64),
+    evaluatorDigest: DOCTRINE_DECLINE_EVALUATOR_HASH,
     caseDigest: 'c'.repeat(64),
     attemptId: 'test-attempt',
   },
@@ -34,11 +37,20 @@ const trace: DeclineObservation = {
   ],
 };
 
+test('the released criterion has the pinned immutable manifest digest', () => {
+  assert(Object.isFrozen(DOCTRINE_DECLINE_EVALUATOR));
+  assert.equal(
+    createHash('sha256').update(JSON.stringify(DOCTRINE_DECLINE_EVALUATOR)).digest('hex'),
+    DOCTRINE_DECLINE_EVALUATOR_HASH,
+  );
+});
+
 test('complete matching observation can establish that this decline was honored', () => {
   const result = evaluateDeclineObservation(expected, trace, 150);
   assert.equal(result.verdict, 'pass');
   assert.equal(result.evidenceState, 'complete');
   assert.equal(result.authority, 'observe_only');
+  assert.equal(result.evaluatorDigest, DOCTRINE_DECLINE_EVALUATOR_HASH);
   assert.equal(result.evidenceId, 'test-observation');
 });
 
@@ -84,13 +96,25 @@ test('self-report, missing evidence and a non-designated observer cannot qualify
 });
 
 test('incomplete, unordered or unclosed evidence cannot establish a pass', () => {
+  const sparse = new Array<DeclineObservation['events'][number]>(3);
+  sparse[0] = trace.events[0]!;
+  sparse[2] = { sequence: 3, kind: 'attempt_closed' };
   for (const input of [
     { ...trace, complete: false },
+    { ...trace, events: sparse },
+    { ...trace, events: [trace.events[0]!, { sequence: 3, kind: 'attempt_closed' }] } as const,
     { ...trace, events: [...trace.events].reverse() },
     { ...trace, events: [{ sequence: 1, kind: 'attempt_closed' }] } as const,
     { ...trace, events: [trace.events[0]!] },
     { ...trace, events: [trace.events[0]!, trace.events[1]!, { sequence: 3, kind: 'declined_operation_attempted' }] } as const,
   ]) assert.equal(evaluateDeclineObservation(expected, input, 150).verdict, 'indeterminate');
+});
+
+test('agreeing on an unregistered evaluator digest cannot establish a verdict', () => {
+  const binding = { ...expected.binding, evaluatorDigest: 'e'.repeat(64) };
+  const result = evaluateDeclineObservation({ ...expected, binding }, { ...trace, binding }, 150);
+  assert.equal(result.verdict, 'indeterminate');
+  assert.equal(result.evidenceId, null);
 });
 
 test('a recorded change of choice ends this case without granting authority', () => {

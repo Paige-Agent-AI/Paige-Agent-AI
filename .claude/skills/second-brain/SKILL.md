@@ -13,10 +13,7 @@ a session that reads first does not spend an hour re-diagnosing something alread
 
 ## Why this is a repo-local skill
 
-`CLAUDE.md` §69 makes the third-party **flow-by-flow** skill mandatory here. That skill is installed
-per-account and cannot see this repository, so it cannot know which file binds what. This is the
-Paige-specific half. It is our own content and adds to flow-by-flow rather than modifying it — see
-`.claude/skills/README.md`.
+This repo-local skill preserves Paige-specific source and evidence context. Use the current skill discovery and application standard in root `AGENTS.md` and `CLAUDE.md` §69. The project guidance complements whatever qualified methods Engineering selects.
 
 ---
 

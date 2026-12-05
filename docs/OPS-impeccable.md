@@ -2,16 +2,16 @@
 
 **What it is.** `impeccable` (npm, Apache-2.0, Paul Bakaus — [repo](https://github.com/pbakaus/impeccable) ·
 [site](https://impeccable.style)), pinned at **4.1.0**. It ships design skills for the agent AND a
-detector CLI for UI anti-patterns. §00 names it as the craft authority that runs after Flow-by-Flow.
+detector CLI for UI anti-patterns. Impeccable is an available design skill. Follow the current selection rules in `AGENTS.md` and `CLAUDE.md` §00. Existing detector CI behavior is documented below.
 
-## Install
+## Installation when selected and authorized
 
 ```bash
 npx impeccable@4.1.0 install --yes --project     # needs Node >= 22.18 (measured on v22.22.2)
 ```
 
 Installs into `.claude/`, `.agents/`, `.github/` (and `.codex/`). The **skill content is committed** —
-that is the part the agent reads every session. The **engine binary is not**: it is ~16 MB,
+use it when Impeccable is the selected design skill. The **engine binary is not**: it is ~16 MB,
 `linux-x64`-specific, and installed once per harness directory, so committing it would put ~48 MB of
 platform-locked executable into every clone forever and be useless on macOS or Windows. `.gitignore`
 excludes `*/skills/impeccable/scripts/bin/`; rerun the command above to restore it on any machine.

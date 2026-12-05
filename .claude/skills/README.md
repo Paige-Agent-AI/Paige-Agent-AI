@@ -1,7 +1,6 @@
 # What lives here, and why nothing third-party does
 
-`CLAUDE.md` §69 makes the **flow-by-flow** skill mandatory on every software task in this repo. It is
-installed **per-account**, not vendored here. This directory holds our own additions to it.
+Follow the current skill discovery and application requirements in `AGENTS.md` and `CLAUDE.md` §69. Flow-by-Flow is an available per-account skill. This directory contains the project's own guidance.
 
 Each `paige-*` entry below is a thin **router**: the canonical, project-owned skill body lives under
 `.agents/skills/<name>/SKILL.md`; the `.claude` copy points at it and contains no alternative rules and
@@ -10,7 +9,7 @@ must not be used as a summary or substitute.
 | Path | What it is |
 |---|---|
 | `second-brain/SKILL.md` | Ours. BOTH bookends: read the brain before work (so nothing already written down gets re-diagnosed), and record + sweep before calling it done. Bound to §0 / §BRAIN.3 / §66 |
-| `paige-ui-design/SKILL.md` | Router → the mandatory entry skill for any visible-interface change (`CLAUDE.md` §00); routes to the five composable quality modules below. Canonical body: `.agents/skills/paige-ui-design/` |
+| `paige-ui-design/SKILL.md` | Router → project UI guidance and five composable quality modules (`CLAUDE.md` §00). Canonical body: `.agents/skills/paige-ui-design/` |
 | `paige-owner-intent-fidelity/SKILL.md` | Router → module 1 of the Paige UI Delivery Standard: the pre-edit Owner Intent & Experience Contract (what must happen, what must NOT happen, what must be preserved, acceptance criteria) |
 | `paige-visual-immersive-quality/SKILL.md` | Router → module 2: the premium visual bar + purposeful motion, held to Impeccable's craft floor (§00: CC owns the interface, owner approves) |
 | `paige-interaction-geometry-accessibility/SKILL.md` | Router → module 3: real interaction proof, accessibility, and the four Solo viewports PAIGE-open and closed |
@@ -147,11 +146,7 @@ the *reason*; that skill stays the one home for the *procedure*.
 
 ## Optional: the local session-start routing card
 
-`scripts/harness/session-start-routing-card.sh` (versioned) prints a one-screen advisory card that
-re-states the mandatory routing — Flow-by-Flow → paige-ui-design → its five modules → flow-prototype →
-the evidence record + `Visible-Flow-Impact:` trailer → read the Second Brain → ground in the Master
-Reference. It **enforces nothing** and always exits `0`; the binding routing already lives in
-`AGENTS.md`, `CLAUDE.md` (§69/§00/§BRAIN), and the skills above, which reach every session.
+`scripts/harness/session-start-routing-card.sh` prints an advisory reminder of qualified skill discovery, application and existing UI evidence. The hook always exits `0`. Current repository instructions are in `AGENTS.md`, `CLAUDE.md` and the UI Delivery Standard.
 
 **Why it is not auto-wired repo-wide.** The root `.gitignore` deliberately treats `.claude/settings.json`
 and `.claude/hooks/` as local session state that is **never committed** (see the `.claude/*` block and

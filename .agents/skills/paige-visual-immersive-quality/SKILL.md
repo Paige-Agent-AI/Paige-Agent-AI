@@ -1,6 +1,6 @@
 ---
 name: paige-visual-immersive-quality
-description: Module 2 of the Paige UI Delivery Standard. Hold every visible experience to Paige's premium product bar and to Impeccable's craft floor, with motion that serves a purpose.
+description: Module 2 of the Paige UI Delivery Standard. Hold every visible experience to Paige's visual-quality requirements and use motion that serves a purpose.
 ---
 
 # Visual & Immersive Quality
@@ -14,13 +14,9 @@ first:
 3. `docs/design-references/CHEESY-TELLS.md` — the enumerated anti-pattern catalog.
 4. `CLAUDE.md` §00 (jurisdiction) and §11 (premium floor).
 
-## Jurisdiction (§00) — read this before anything else
+## Visual quality and evidence
 
-Claude Code has **zero** authority over visual design. This module does not rank options, propose a
-treatment, or render a taste verdict. It does two things that are correctness, not taste: (a) verify
-the direction CC set under §00 is held to **Impeccable's** craft floor, and (b) verify the
-listed quality properties hold as **measurements** (contrast ratios, token usage, state presence,
-reduced-motion behavior). What to change about any of them is CC's call, with the owner approving (§00).
+Follow current `AGENTS.md` and `CLAUDE.md` §00 for skill selection and design responsibility. This module checks the chosen design against the project's visual standards using measurements such as contrast, token usage, state coverage and reduced-motion behavior. Engineering selects qualified audit methods and addresses their findings within original custody. Owner acceptance and existing repository detector checks still apply.
 
 ## What this module verifies
 

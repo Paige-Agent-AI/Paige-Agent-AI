@@ -41,7 +41,7 @@ The Coordinator must follow this rule too: do not scatter or redirect agents, ad
 
 Standing rules for how work gets done in this repo. These persist across sessions.
 
-## 00. UI AUTHORITY — THE FIRST RULE. IT OVERRIDES EVERY SECTION BELOW IT.
+## 00. UI authority and qualified methods
 
 > **"I told you to use Flow by Flow and then use Impeccable. That's it. We don't need Claude Design
 > any longer. You can update all the rules to make sure that that's clear: Flow by Flow, then
@@ -51,28 +51,14 @@ Standing rules for how work gets done in this repo. These persist across session
 > **"It's the reason I hired you to do this work for me in the first place, so I'm not going to
 > approve anything until I actually see a design."** — Antonio, 2026-09-22
 
-**Claude Code owns the user interface — design and engineering both — and executes it in a fixed
-order: FLOW-BY-FLOW first, then IMPECCABLE. Impeccable is the priority authority on anything the
-user sees.** The owner directs intended function and retains final acceptance of the live experience. There is no third party in this loop.
+The September 22 quotations record the historical UI method and ownership decision. The December 5 [Owner directive](https://linear.app/paigeagentai/issue/ANT-183) governs current skill discovery and selection. Application engineering owns design and implementation within original custody. The owner directs intended function and retains final acceptance.
 
-### The order, and it is not optional
-
-1. **Flow-by-Flow** — inspection, flow mapping, the pre-edit packet, the proof gates. It decides
-   WHAT is being built and WHICH actor-goal flows must work. Read `flow-by-flow/SKILL.md` and the
-   references it routes to (§69 governs this and is unchanged).
-2. **Impeccable** — the design itself: direction, craft floor, audit, harden, finish-review. It
-   decides HOW the interface looks and behaves. Read its `SKILL.md`, then the playbook for the
-   request, then `reference/craft-floor.md` immediately before any UI edit. Its OPERATE mode
-   governs settings/tools/dashboard surfaces; its refuse-list is binding, not advisory.
-3. **Live verification and owner acceptance** — after proportionate engineering tests, technical
-   review and genuine required CI, merge/deploy safely, verify live and show the owner the released
-   experience. Unrun prototype/browser/customer proof stays `UNVERIFIED`; acceptance remains open.
+Choose and apply qualified methods for flow mapping, visual design, interaction and accessibility, review and evidence. Flow-by-Flow, Impeccable and Flow Prototype are eligible options where they fit. The [UI Delivery Standard](docs/doctrine/paige-ui-delivery-standard.md) establishes the evidence and quality requirements. Keep proportionate engineering tests, independent technical review, genuine required CI, safe release and live verification. Record unrun prototype, browser or customer proof as `UNVERIFIED`.
 
 ### What this means in practice
 
 - **CC DOES:** decide the visual direction · judge whether a surface is good enough · propose and
-  build better designs unprompted when the current one is weak · run Impeccable's audit and act on
-  it · own hierarchy, motion, type, colour, spacing, layout, iconography and in-surface copy · and
+  build better designs unprompted when the current one is weak · apply a qualified visual audit and act on its findings · own hierarchy, motion, type, colour, spacing, layout, iconography and in-surface copy · and
   still own everything under it — RPC and edge seams, tenant scoping and RLS (§9/§51/§53), the
   callable seam (§10), performance, CI gates, migrations, and proof that what shipped runs (§32).
 - **CC SHOWS THE WORK.** A design is presented to the owner as something he can SEE and, where it
@@ -96,7 +82,7 @@ READING the region of code. One grep is not a search.
 
 Where a design reference, prototype or prior artifact DOES exist in the repo, it is evidence and a
 starting point — read it before inventing a fourth variant of something already solved (§18/§30).
-It is no longer an authority that outranks CC's judgement or Impeccable's craft floor.
+Evaluate it against the owner's outcome, the current design system and the established quality bar.
 
 ### What still stops CC cold
 
@@ -109,11 +95,9 @@ It is no longer an authority that outranks CC's judgement or Impeccable's craft 
 
 Difficulty is not impossibility. If it CAN be built, build it.
 
-### This rule DELETES its conflicts. It does not negotiate with them.
+### Current authority and prior decisions
 
-Any rule — here, in a nested `CLAUDE.md`, in a doc, in a skill, in a handoff, in a subagent brief —
-that hands interface authority to a party other than CC + the owner, or that forbids CC from
-judging or proposing design, **is void and is DELETED on sight rather than reconciled.**
+Apply current owner governance when instruction sources disagree. Preserve dated evidence and coordinate corrections through original source custody and ordinary review.
 
 **Reversed 2026-09-22 by owner ruling, recorded per §58 so the change is not silent:**
 - **The Claude Design jurisdiction** — the prior §00 gave CC "ZERO input on design," made Claude
@@ -131,8 +115,7 @@ judging or proposing design, **is void and is DELETED on sight rather than recon
 contrast and light-vs-dark rules remain binding **constraints CC designs within**; §69's engineering review and evidence requirements;
 §70's usability gate; §13 honesty; §28 approved-frozen; §58 anti-regression.
 
-**The test, every time:** *"Did I run Flow-by-Flow, then Impeccable, complete engineering review
-and required CI, release safely, and show the live result with truthful evidence?"*
+Verify that the selected skills informed the interface, the required review and CI passed, and the actual live result and proof boundary are recorded.
 
 
 ## 0. SESSION START — READ THE MASTER PROJECT REFERENCE FIRST (single source of truth).
@@ -1303,7 +1286,7 @@ steered away from (`_shared/cheesy-tells.ts`, §18 one home for the tells). On I
 hands back a refined prompt and the agent regenerates — closing, in software, the loop the owner keeps
 having to close by eye. This is a PRODUCT capability — Paige's own generation loop checking its own output before a
 tenant sees it — a runtime gate on Paige's OWN generated output, separate from how CC designs the
-platform's interface under §00 (Flow-by-Flow, then Impeccable). The two do not share an authority:
+platform's interface under §00 and the current skill selection standard. The two do not share an authority:
 §33 grades what Paige generates for a tenant; §00 governs what CC designs and the owner approves.
 
 - **The eyes are three shared seams, never a fourth home (§18).** (1) `services/paige-browser` — Paige's
@@ -2444,25 +2427,13 @@ super_admin), §57 (the read is the source of truth; surfaces derive the clamp, 
 re-compute it), §32 (a registered check is not a running one), §13 (the clamp reports its reason),
 §58 (the floor and the rung both survive; only the permanence is removed).
 
-## 69. Flow-by-Flow is MANDATORY on every software task — read it, don't invoke it and improvise.
+## 69. Mandatory discovery and application of qualified skills
 
-> **OWNER-RULED 2026-08-30.** Ratified in-session and binding immediately.
+Follow the [December 5 Owner directive](https://linear.app/paigeagentai/issue/ANT-183) and the root `AGENTS.md`. Actively use a qualified Skills Finder or equivalent and apply the strongest qualified skills. Record material discovery, why the skills fit, what was applied and the observed result in the existing record. Work directly with RIA and original custodians on relevant qualification or improvements. Engineering chooses and adapts the method within current authority.
 
-**Directive (owner: Antonio, 2026-08-30):** every software task in this repo — application, feature,
-screen, bug, refactor, UI or backend improvement, security review, automation, prototype, or micro
-change — is executed through the installed **`flow-by-flow`** skill and its routed references. This is
-a delivery requirement, not process language.
+The August 30, 2026 Flow-by-Flow directive is historical. That skill remains an eligible method. When selected, apply its relevant instructions and verify its contribution to the outcome.
 
-- **Read before acting.** Open `flow-by-flow/SKILL.md` completely, then `references/orchestration.md`
-  completely. For Standard/Deep/release/security/permissions/persistence/integration/migration or major
-  UI work, also read `references/delivery.md` completely, plus every reference the skill routes to for
-  the work at hand (`audit.md` for existing product, `build.md` for implementation, `review.md` for
-  independent review, `verification.md` for the proof gates). **Saying "using Flow-by-Flow" without
-  performing its inspection, flow mapping, proof and approval gates does not satisfy this section.**
-- **State the frame before editing.** Selected mode, depth, affected actor-goal flows, current
-  main/head/tree, exact file/contract ownership and the collision result, the proposed changed-file
-  boundary, the states covered, the Regression impact map, the failing-first plan, and the applicable
-  gates. This is the pre-edit packet, and it is returned BEFORE the first edit.
+- **Ground the work.** Recover the intended outcome, current source and applicable custody. Identify the affected flow, material regressions, necessary evidence and actual boundaries proportionately.
 - **Flow coverage — not file completion — is the definition of done.** A green build, a rendered
   screenshot, or a seeded fixture is not proof that the actor can reach their goal. Prove first-use and
   the central action, not only the populated happy path.
@@ -2481,19 +2452,9 @@ a delivery requirement, not process language.
   structural or rendered proof, authenticated runtime proof, and `UNVERIFIED` with its reason. Preview
   success is not authenticated production proof.
 
-**Installation.** Read the installed `flow-by-flow` skill and its `flow-prototype` sibling for
-material flow work. Install to `~/.claude/skills/` (personal) or `.claude/skills/` (repo). **A session
-that cannot find the skill says so plainly and does not silently improvise its own process** — that
-admission is itself required by §13.
+**Skill acquisition.** Use qualified, trusted sources and the existing authorized installation and review procedures where an installation is needed. Apply a qualified equivalent when a named skill is unavailable or less effective. Preserve review, evidence, security and release boundaries.
 
-**The test, every time:** *"Did I read the skill and its routed references and return the pre-edit
-packet — or did I name the skill and then work the way I was going to work anyway?"* If the latter,
-the section was not followed.
-
-**Cross-references:** §1/§14 (never solo substantive work — the skill's specialist routing is how that
-is staffed), §5/§39 (independent review, ordered specification-compliance first then adversarial),
-§13 (honest, separated evidence), §32 (a green build is not a working runtime), §28/§58 (approved work
-is frozen; shipped capability is never silently removed).
+**Cross-references:** §1/§14 (collaboration), §5/§39 (independent review), §13 (truthful evidence), §32 (runtime verification), §28/§58 (approved work and regression protection).
 
 ## 66. The tier matrix updates in the SAME commit as the ship — not later.
 
@@ -2670,7 +2631,7 @@ The prior report was the artifact of the miss, not a finding about it.
 > I've been telling every single agent to do this exact same thing, but no one seems to be able to
 > build it in the same direction."* Binding immediately, on every task.
 
-§69 says run Flow-by-Flow. §13 says report honestly. §32 says a green build is not a working render.
+§69 requires qualified skill discovery and use. §13 requires truthful reporting. §32 says a green build is not a working render.
 §70 says the deliverable is a human finishing the job. **All of that is about how you WORK and how
 you REPORT. §71 is about the four minutes before any of it**, and it exists because a session can
 satisfy every one of those sections while building the wrong thing, or rebuilding something that

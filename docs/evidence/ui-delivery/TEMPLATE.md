@@ -3,8 +3,8 @@
 Copy this file to `docs/evidence/ui-delivery/<change-name>.md`. Replace every placeholder. CI rejects missing fields and placeholder status values; reviewers must still inspect the evidence.
 
 UI_DELIVERY_EVIDENCE_VERSION: 1
-FLOW_BY_FLOW: PASS: REPLACE_ME with a link or concise flow packet reference
-PAIGE_UI_DESIGN: PASS: REPLACE_ME with the project-skill reading evidence
+FLOW_BY_FLOW: PASS: REPLACE_ME with applied flow method and a link or concise flow evidence reference
+PAIGE_UI_DESIGN: PASS: REPLACE_ME with how the selected design skills applied the UI Delivery Standard and the evidence produced
 MATERIAL_FLOW_CHANGE: YES: REPLACE_ME with the changed goal, state, transition, exit, or consequence
 FLOW_PROTOTYPE: UNVERIFIED: REPLACE_ME with actual prototype evidence or the precise unrun live-check boundary
 PURPOSE_AUDIENCE_PRIMARY_ACTION: PASS: REPLACE_ME with a concise statement or design brief link

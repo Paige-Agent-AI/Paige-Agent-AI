@@ -2,12 +2,12 @@
 
 User job, audience, primary action, and visual direction:
 
-## Mandatory routing
+## Skill use and flow evidence
 
-- Flow-by-Flow packet:
-- Paige UI Design skill read before design/implementation:
+- Qualified finder or equivalent used, selected skills, how they were applied, and observed results or links:
+- Flow and UI delivery evidence in the existing record:
 - Material flow change: yes/no and reason:
-- Flow Prototype artifact/approval, or justified not-required reason:
+- Actual prototype evidence or the specific unrun verification boundary:
 
 ## Scope and collisions
 

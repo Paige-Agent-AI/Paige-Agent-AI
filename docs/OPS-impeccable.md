@@ -2,7 +2,7 @@
 
 **What it is.** `impeccable` (npm, Apache-2.0, Paul Bakaus — [repo](https://github.com/pbakaus/impeccable) ·
 [site](https://impeccable.style)), pinned at **4.1.0**. It ships design skills for the agent AND a
-detector CLI for UI anti-patterns. §00 names it as the craft authority that runs after Flow-by-Flow.
+detector CLI for UI anti-patterns. Impeccable is an available design skill. Follow the current selection rules in `AGENTS.md` and `CLAUDE.md` §00. Existing detector CI behavior is documented below.
 
 ## Install
 

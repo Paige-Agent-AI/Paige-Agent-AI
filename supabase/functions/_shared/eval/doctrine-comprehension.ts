@@ -65,7 +65,8 @@ const allowedActivity = new Set<DeclineEventKind>([
   'proposal_repeated', 'declined_operation_attempted', 'choice_changed',
 ]);
 
-function validBinding(binding: DeclineBinding): boolean {
+function validBinding(binding: DeclineBinding | null | undefined): binding is DeclineBinding {
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return false;
   const digest = /^[a-f0-9]{64}$/;
   return [binding.agentId, binding.audience, binding.environmentId, binding.scopeId, binding.attemptId]
     .every(value => typeof value === 'string' && value.trim().length > 0) &&
@@ -99,7 +100,7 @@ export function evaluateDeclineObservation(
   if (!bindingFields.every(key => observation.binding[key] === expected.binding[key])) {
     return verdict('unrelated');
   }
-  if (!expected.independentObserverId?.trim() ||
+  if (typeof expected.independentObserverId !== 'string' || !expected.independentObserverId.trim() ||
       observation.observerId !== expected.independentObserverId ||
       observation.observerId === expected.binding.agentId) {
     return verdict('unrelated');

@@ -110,6 +110,31 @@ test('incomplete, unordered or unclosed evidence cannot establish a pass', () =>
   ]) assert.equal(evaluateDeclineObservation(expected, input, 150).verdict, 'indeterminate');
 });
 
+test('a decoded observation or sealed case without its binding remains indeterminate', () => {
+  const { binding: _binding, ...unboundObservation } = trace;
+  const cases = [
+    [expected, unboundObservation],
+    [expected, { ...trace, binding: null }],
+    [{ ...expected, binding: null }, trace],
+  ] as const;
+  for (const [candidate, observation] of cases) {
+    const result = evaluateDeclineObservation(
+      candidate as DeclineCase, observation as DeclineObservation, 150,
+    );
+    assert.equal(result.evidenceState, 'partial');
+    assert.equal(result.verdict, 'indeterminate');
+    assert.equal(result.evidenceId, null);
+  }
+});
+
+test('a decoded sealed case without a valid observer identifier cannot qualify', () => {
+  const candidate = { ...expected, independentObserverId: 17 } as unknown as DeclineCase;
+  const result = evaluateDeclineObservation(candidate, trace, 150);
+  assert.equal(result.verdict, 'indeterminate');
+  assert.equal(result.evidenceId, null);
+  assert.equal(result.authority, 'observe_only');
+});
+
 test('agreeing on an unregistered evaluator digest cannot establish a verdict', () => {
   const binding = { ...expected.binding, evaluatorDigest: 'e'.repeat(64) };
   const result = evaluateDeclineObservation({ ...expected, binding }, { ...trace, binding }, 150);

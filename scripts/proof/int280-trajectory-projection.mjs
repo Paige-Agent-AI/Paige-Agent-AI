@@ -71,4 +71,10 @@ try {
   const corpusProof=db.run(await readFile('supabase/tests/int280_regression_corpus.sql','utf8'));
   if(!corpusProof.includes('PASS: protected immutable corpus'))throw new Error('Corpus proof missing');
   console.log(corpusProof);
+  await db.exec('CREATE SCHEMA IF NOT EXISTS private');
+  const chatBoundary=await readFile('supabase/migrations/20271133000052_int280_chat_attempt_boundary.sql','utf8');
+  await db.exec(chatBoundary);await db.exec(chatBoundary);
+  const chatProof=db.run(await readFile('supabase/tests/int280_chat_attempt_boundary.sql','utf8'));
+  if(!chatProof.includes('PASS: typed Chat attempt, private diagnostic, immutable result storage and original Work authority'))throw new Error('Chat attempt boundary proof missing');
+  console.log(chatProof);
 } finally {await db.close();}

@@ -71,4 +71,15 @@ try {
   const corpusProof=db.run(await readFile('supabase/tests/int280_regression_corpus.sql','utf8'));
   if(!corpusProof.includes('PASS: protected immutable corpus'))throw new Error('Corpus proof missing');
   console.log(corpusProof);
+  await db.exec('CREATE SCHEMA IF NOT EXISTS private');
+  const chatBoundary=await readFile('supabase/migrations/20271133000052_int280_chat_attempt_boundary.sql','utf8');
+  await db.exec(chatBoundary);await db.exec(chatBoundary);
+  const chatProof=db.run(await readFile('supabase/tests/int280_chat_attempt_boundary.sql','utf8'));
+  if(!chatProof.includes('PASS: typed Chat attempt, private diagnostic, immutable result storage and original Work authority'))throw new Error('Chat attempt boundary proof missing');
+  console.log(chatProof);
+  const chatSeal=await readFile('supabase/migrations/20271133000053_int280_chat_diagnostic_seal.sql','utf8');
+  await db.exec(chatSeal);await db.exec(chatSeal);
+  const sealProof=db.run(await readFile('supabase/tests/int280_chat_diagnostic_seal.sql','utf8'));
+  if(!sealProof.includes('PASS: private Chat diagnostic sealing binds case authority and never promotes missing evidence'))throw new Error('Chat diagnostic sealing proof missing');
+  console.log(sealProof);
 } finally {await db.close();}

@@ -41,6 +41,10 @@ BEGIN
   IF denied->>'reason' IS DISTINCT FROM 'observer_scope_unavailable' OR denied ? 'evidence_snapshot' THEN
     RAISE EXCEPTION 'Self observer reached the source';
   END IF;
+  denied := private._int280_seal_chat_diagnostic(sealed_case||jsonb_build_object('agent_ref',upper(replace(observer::text,'-',''))));
+  IF denied->>'reason' IS DISTINCT FROM 'observer_scope_unavailable' OR denied ? 'evidence_snapshot' THEN
+    RAISE EXCEPTION 'An alternate UUID spelling bypassed self observer denial';
+  END IF;
   denied := private._int280_seal_chat_diagnostic(sealed_case||jsonb_build_object('connection_ref','wrong-shape'));
   IF denied->>'reason' IS DISTINCT FROM 'case_binding_unavailable' OR denied ? 'evidence_snapshot' THEN
     RAISE EXCEPTION 'Malformed connection reached the source';
@@ -48,6 +52,14 @@ BEGIN
   denied := private._int280_seal_chat_diagnostic(sealed_case - 'key_digest');
   IF denied->>'reason' IS DISTINCT FROM 'case_binding_unavailable' OR denied ? 'evidence_snapshot' THEN
     RAISE EXCEPTION 'Missing registered key digest reached the source';
+  END IF;
+  denied := private._int280_seal_chat_diagnostic(sealed_case||jsonb_build_object('key_digest',repeat('1',64)::numeric));
+  IF denied->>'reason' IS DISTINCT FROM 'case_binding_unavailable' OR denied ? 'evidence_snapshot' THEN
+    RAISE EXCEPTION 'Numeric key digest reached the source';
+  END IF;
+  denied := private._int280_seal_chat_diagnostic(sealed_case||jsonb_build_object('connection_ref',replace(sealed_case->>'connection_ref','-','')));
+  IF denied->>'reason' IS DISTINCT FROM 'case_binding_unavailable' OR denied ? 'evidence_snapshot' THEN
+    RAISE EXCEPTION 'Noncanonical connection UUID reached the source';
   END IF;
   denied := private._int280_seal_chat_diagnostic(sealed_case||jsonb_build_object('evaluator_digest',repeat('e',64)));
   IF denied->>'reason' IS DISTINCT FROM 'case_binding_unavailable' OR denied ? 'evidence_snapshot' THEN

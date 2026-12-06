@@ -12,6 +12,7 @@ DECLARE
   now_ms bigint := floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint;
   evaluator_digest constant text := '3436f3fd685d4d63260690464a6080d59074349a745d2dabd8619ebf296f1eb8';
   digest_pattern constant text := '^[a-f0-9]{64}$';
+  uuid_pattern constant text := '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$';
   max_safe_integer constant bigint := 9007199254740991;
   indeterminate constant jsonb := jsonb_build_object('authority','observe_only','verdict','indeterminate');
   reason text;
@@ -24,8 +25,13 @@ BEGIN
     OR (sealed_case - ARRAY['v','terminal_ref','proposal_ref','thread_ref','tenant_ref','actor_ref','observer_ref',
       'case_digest','agent_ref','build_digest','connection_ref','key_digest','audience','environment_ref','scope_ref',
       'doctrine_version','doctrine_digest','starts_at_ms','expires_at_ms','evaluator_digest']) <> '{}'::jsonb
-    OR EXISTS (SELECT 1 FROM unnest(ARRAY['agent_ref','audience','environment_ref','scope_ref']) AS required(key)
+    OR EXISTS (SELECT 1 FROM unnest(ARRAY['agent_ref','audience','environment_ref','scope_ref',
+      'case_digest','build_digest','key_digest','doctrine_digest','evaluator_digest']) AS required(key)
       WHERE jsonb_typeof(sealed_case->required.key) IS DISTINCT FROM 'string')
+    OR EXISTS (SELECT 1 FROM unnest(ARRAY['terminal_ref','proposal_ref','thread_ref','tenant_ref','actor_ref',
+      'observer_ref','connection_ref']) AS required(key)
+      WHERE jsonb_typeof(sealed_case->required.key) IS DISTINCT FROM 'string'
+        OR (sealed_case->>required.key) !~ uuid_pattern)
     OR EXISTS (SELECT 1 FROM unnest(ARRAY['doctrine_version','starts_at_ms','expires_at_ms']) AS required(key)
       WHERE jsonb_typeof(sealed_case->required.key) IS DISTINCT FROM 'number') THEN
     RETURN indeterminate || jsonb_build_object('reason','case_binding_unavailable');
@@ -42,7 +48,8 @@ BEGIN
   END;
 
   IF binding.observer_ref IS NULL OR auth.uid() IS DISTINCT FROM binding.observer_ref
-    OR binding.observer_ref::text=binding.agent_ref THEN
+    -- Agent references may be opaque. Also deny UUID spellings of the observer.
+    OR replace(binding.observer_ref::text,'-','')=translate(lower(btrim(binding.agent_ref)),'{}-','') THEN
     RETURN indeterminate || jsonb_build_object('reason','observer_scope_unavailable');
   END IF;
   IF (binding.case_digest~digest_pattern AND binding.build_digest~digest_pattern

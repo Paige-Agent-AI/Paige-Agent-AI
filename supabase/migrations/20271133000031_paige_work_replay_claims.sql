@@ -25,6 +25,9 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '45s';
 
+-- Deliberately no IF NOT EXISTS on the table: re-applying the file must fail
+-- loudly (transaction rolls back, functions untouched) rather than silently
+-- accept a divergent pre-existing table.
 CREATE TABLE public.paige_work_replay_claims (
   organization  text        NOT NULL,
   project       text        NOT NULL,
@@ -48,8 +51,15 @@ COMMENT ON TABLE public.paige_work_replay_claims IS
   'ANT-176: durable single-use replay claims for the signed hosted Work-host edge. Completed rows are receipts; never released.';
 ALTER TABLE public.paige_work_replay_claims ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.paige_work_replay_claims FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON public.paige_work_replay_claims FROM PUBLIC, anon, authenticated;
-GRANT ALL ON public.paige_work_replay_claims TO service_role;
+-- No grants at all: the RPCs below are SECURITY DEFINER (owner postgres) and
+-- service_role needs only EXECUTE on them. Direct table access (incl.
+-- TRUNCATE/DELETE of receipts) is denied to every application role.
+REVOKE ALL ON public.paige_work_replay_claims FROM PUBLIC, anon, authenticated, service_role;
+-- Retention/sweeper support for a future lifecycle job (must be owned before
+-- the binding goes live): completed receipts are kept; expired claimed rows
+-- are otherwise only reclaimed lazily on same-key re-claim.
+CREATE INDEX paige_work_replay_claims_state_expires_idx
+  ON public.paige_work_replay_claims (state, expires_at);
 
 CREATE OR REPLACE FUNCTION public.paige_work_replay_claim(
   p_organization text, p_project text, p_application text, p_environment text,
@@ -63,12 +73,20 @@ DECLARE
   existing public.paige_work_replay_claims%ROWTYPE;
   inserted integer;
 BEGIN
+  -- Field bounds mirror the host's reference-token pattern
+  -- ^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,191}$ (max 192 chars) exactly; scope
+  -- fields are host-validated the same way, so no host-legal value is
+  -- rejected here and no unreachable row can be created.
   IF p_payload_hash IS NULL OR p_payload_hash !~ '^[0-9a-f]{64}$'
      OR p_ttl_seconds IS NULL OR p_ttl_seconds < 1 OR p_ttl_seconds > 86400
-     OR coalesce(char_length(p_nonce), 0) = 0 OR char_length(p_nonce) > 191
-     OR coalesce(char_length(p_command), 0) = 0 OR char_length(p_command) > 191
-     OR coalesce(char_length(p_actor_id), 0) = 0 OR char_length(p_actor_id) > 191
-     OR coalesce(char_length(p_session_id), 0) = 0 OR char_length(p_session_id) > 191 THEN
+     OR coalesce(char_length(p_organization), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_project), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_application), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_environment), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_nonce), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_command), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_actor_id), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_session_id), 0) NOT BETWEEN 1 AND 192 THEN
     RAISE EXCEPTION 'invalid replay claim input' USING ERRCODE = '22023';
   END IF;
 
@@ -140,6 +158,32 @@ AS $complete$
 DECLARE
   existing public.paige_work_replay_claims%ROWTYPE;
 BEGIN
+  -- Same entry validation as claim: a NULL/invalid hash must never fall
+  -- through the comparisons below (UNKNOWN is neither true nor false).
+  IF p_payload_hash IS NULL OR p_payload_hash !~ '^[0-9a-f]{64}$'
+     OR coalesce(char_length(p_organization), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_project), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_application), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_environment), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_nonce), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_command), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_actor_id), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_session_id), 0) NOT BETWEEN 1 AND 192 THEN
+    RAISE EXCEPTION 'invalid replay claim input' USING ERRCODE = '22023';
+  END IF;
+
+  -- Only a sanitized 2xx completion may be stored: an object whose status
+  -- is an integer in 200..299 and whose body, when present, is an object.
+  -- Anything else would wedge the nonce (host rejects it on replay and a
+  -- matching completed receipt can never be released).
+  IF jsonb_typeof(p_result) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(p_result -> 'status') IS DISTINCT FROM 'number'
+     OR (p_result ->> 'status') !~ '^[0-9]+$'
+     OR (p_result ->> 'status')::integer NOT BETWEEN 200 AND 299
+     OR ((p_result ? 'body') AND jsonb_typeof(p_result -> 'body') IS DISTINCT FROM 'object') THEN
+    RAISE EXCEPTION 'invalid replay completion result' USING ERRCODE = '22023';
+  END IF;
+
   SELECT * INTO existing
     FROM public.paige_work_replay_claims
    WHERE organization = p_organization AND project = p_project
@@ -152,14 +196,14 @@ BEGIN
     RAISE EXCEPTION 'replay claim not found' USING ERRCODE = 'P0002';
   END IF;
 
-  IF existing.payload_hash <> p_payload_hash THEN
-    RAISE EXCEPTION 'replay payload hash mismatch' USING ERRCODE = '40001';
+  IF existing.payload_hash IS DISTINCT FROM p_payload_hash THEN
+    RAISE EXCEPTION 'replay payload hash mismatch' USING ERRCODE = '23514';
   END IF;
 
   IF existing.state = 'completed' THEN
     -- Idempotent re-complete with the identical result only.
     IF existing.result IS DISTINCT FROM p_result THEN
-      RAISE EXCEPTION 'replay claim already completed with a different result' USING ERRCODE = '40001';
+      RAISE EXCEPTION 'replay claim already completed with a different result' USING ERRCODE = '23514';
     END IF;
     RETURN jsonb_build_object('outcome', 'replay', 'result', existing.result);
   END IF;
@@ -190,6 +234,20 @@ AS $release$
 DECLARE
   existing public.paige_work_replay_claims%ROWTYPE;
 BEGIN
+  -- Same entry validation as claim/complete: without it, a NULL hash makes
+  -- every comparison UNKNOWN and release would delete receipts.
+  IF p_payload_hash IS NULL OR p_payload_hash !~ '^[0-9a-f]{64}$'
+     OR coalesce(char_length(p_organization), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_project), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_application), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_environment), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_nonce), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_command), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_actor_id), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_session_id), 0) NOT BETWEEN 1 AND 192 THEN
+    RAISE EXCEPTION 'invalid replay claim input' USING ERRCODE = '22023';
+  END IF;
+
   SELECT * INTO existing
     FROM public.paige_work_replay_claims
    WHERE organization = p_organization AND project = p_project
@@ -206,7 +264,7 @@ BEGIN
     -- A matching completion is a receipt and is never released. A completed
     -- entry whose hash differs is corrupt (foreign/legacy): clear it so a
     -- retry can proceed fresh instead of failing closed forever.
-    IF existing.payload_hash = p_payload_hash THEN
+    IF existing.payload_hash IS NOT DISTINCT FROM p_payload_hash THEN
       RETURN jsonb_build_object('outcome', 'replay', 'result', existing.result);
     END IF;
     DELETE FROM public.paige_work_replay_claims
@@ -219,7 +277,7 @@ BEGIN
 
   -- Claimed rows release only for their own payload: a hash mismatch means
   -- the entry may have been reclaimed by a newer attempt; never delete it.
-  IF existing.payload_hash <> p_payload_hash THEN
+  IF existing.payload_hash IS DISTINCT FROM p_payload_hash THEN
     RETURN jsonb_build_object('outcome', 'conflict', 'payload_hash', existing.payload_hash);
   END IF;
 

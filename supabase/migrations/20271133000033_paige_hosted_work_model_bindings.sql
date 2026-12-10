@@ -70,6 +70,7 @@ BEGIN
   SELECT t.tenant_id, t.caller_user_id, t.audience, t.is_archived INTO thread_row
     FROM public.paige_chat_threads t WHERE t.id = p_thread;
   IF NOT FOUND OR thread_row.tenant_id IS DISTINCT FROM p_tenant OR
+     thread_row.tenant_id IS DISTINCT FROM public.current_user_tenant_id() OR
      thread_row.caller_user_id IS DISTINCT FROM p_actor OR
      thread_row.audience <> 'workspace' OR coalesce(thread_row.is_archived, false) THEN
     RETURN jsonb_build_object('outcome', 'absent');
@@ -153,6 +154,9 @@ BEGIN
   SELECT t.tenant_id, t.caller_user_id, t.audience, t.is_archived INTO thread_row
     FROM public.paige_chat_threads t WHERE t.id = work_row.thread_id;
   IF NOT FOUND OR thread_row.caller_user_id IS DISTINCT FROM p_actor OR
+     work_row.tenant_id IS DISTINCT FROM thread_row.tenant_id OR
+     thread_row.tenant_id IS DISTINCT FROM public.current_user_tenant_id() OR
+     work_row.tenant_id IS DISTINCT FROM public.current_user_tenant_id() OR
      thread_row.audience <> 'workspace' OR coalesce(thread_row.is_archived, false) THEN
     RETURN jsonb_build_object('outcome', 'absent');
   END IF;
@@ -215,6 +219,7 @@ BEGIN
   SELECT t.tenant_id, t.caller_user_id, t.audience, t.is_archived INTO thread_row
     FROM public.paige_chat_threads t WHERE t.id = p_thread;
   IF NOT FOUND OR thread_row.caller_user_id IS DISTINCT FROM p_actor OR
+     thread_row.tenant_id IS DISTINCT FROM public.current_user_tenant_id() OR
      thread_row.audience <> 'workspace' OR coalesce(thread_row.is_archived, false) THEN
     RETURN jsonb_build_object('outcome', 'absent');
   END IF;

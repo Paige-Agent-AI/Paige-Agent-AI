@@ -173,12 +173,13 @@ BEGIN
   END IF;
 
   -- Only a sanitized 2xx completion may be stored: an object whose status
-  -- is an integer in 200..299 and whose body, when present, is an object.
-  -- Anything else would wedge the nonce (host rejects it on replay and a
-  -- matching completed receipt can never be released).
+  -- is a small integer in 200..299 and whose body, when present, is an
+  -- object. A huge numeric string would fail the ::integer cast (22003)
+  -- rather than the uniform 22023: require at most 3 digits first.
   IF jsonb_typeof(p_result) IS DISTINCT FROM 'object'
      OR jsonb_typeof(p_result -> 'status') IS DISTINCT FROM 'number'
      OR (p_result ->> 'status') !~ '^[0-9]+$'
+     OR char_length(p_result ->> 'status') > 3
      OR (p_result ->> 'status')::integer NOT BETWEEN 200 AND 299
      OR ((p_result ? 'body') AND jsonb_typeof(p_result -> 'body') IS DISTINCT FROM 'object') THEN
     RAISE EXCEPTION 'invalid replay completion result' USING ERRCODE = '22023';

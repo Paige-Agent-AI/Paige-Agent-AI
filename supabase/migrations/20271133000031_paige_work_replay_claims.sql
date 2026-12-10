@@ -296,4 +296,52 @@ REVOKE ALL ON FUNCTION public.paige_work_replay_release(text,text,text,text,text
 GRANT EXECUTE ON FUNCTION public.paige_work_replay_release(text,text,text,text,text,text,text,text,text)
   TO service_role;
 
+-- Read-only outcome lookup for the host's recoverOutcome port: resolves the
+-- recorded 2xx result by the exact (key, payloadHash) WITHOUT claiming,
+-- inserting, completing or releasing anything. This is the durable backstop
+-- for an uncertain dispatch outcome (effect may have landed, response lost).
+CREATE OR REPLACE FUNCTION public.paige_work_replay_read(
+  p_organization text, p_project text, p_application text, p_environment text,
+  p_actor_id text, p_session_id text, p_command text, p_nonce text,
+  p_payload_hash text
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''
+AS $read$
+DECLARE
+  existing public.paige_work_replay_claims%ROWTYPE;
+BEGIN
+  IF p_payload_hash IS NULL OR p_payload_hash !~ '^[0-9a-f]{64}$'
+     OR coalesce(char_length(p_organization), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_project), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_application), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_environment), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_nonce), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_command), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_actor_id), 0) NOT BETWEEN 1 AND 192
+     OR coalesce(char_length(p_session_id), 0) NOT BETWEEN 1 AND 192 THEN
+    RAISE EXCEPTION 'invalid replay claim input' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO existing
+    FROM public.paige_work_replay_claims
+   WHERE organization = p_organization AND project = p_project
+     AND application = p_application AND environment = p_environment
+     AND actor_id = p_actor_id AND session_id = p_session_id
+     AND command = p_command AND nonce = p_nonce;
+
+  IF NOT FOUND OR existing.state <> 'completed' OR
+     existing.payload_hash IS DISTINCT FROM p_payload_hash THEN
+    RETURN jsonb_build_object('outcome', 'absent');
+  END IF;
+
+  RETURN jsonb_build_object('outcome', 'replay', 'payload_hash', existing.payload_hash,
+                            'result', existing.result);
+END
+$read$;
+REVOKE ALL ON FUNCTION public.paige_work_replay_read(text,text,text,text,text,text,text,text,text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.paige_work_replay_read(text,text,text,text,text,text,text,text,text)
+  TO service_role;
+
 COMMIT;

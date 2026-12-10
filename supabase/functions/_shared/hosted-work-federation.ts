@@ -33,7 +33,15 @@ interface UserResponse {
 }
 
 interface LinkResponse {
-  data: { link?: string; token_hash?: string; email?: string } | null;
+  // Real supabase-js returns the one-time hash at data.user.token_hash
+  // (with properties.action_link alongside); tolerate the flat shape too.
+  data: {
+    link?: string;
+    token_hash?: string;
+    email?: string;
+    user?: { token_hash?: string } | null;
+    properties?: { token_hash?: string } | null;
+  } | null;
   error: unknown;
 }
 
@@ -75,9 +83,11 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export async function exchangeHostedWorkCredential(
   clients: ExchangeClients,
   principal: BoundHostedPrincipal,
+  assertBound: () => Promise<boolean>,
   now: () => Date = () => new Date(),
   maxTtlSeconds = 900,
 ): Promise<DelegatedCredential | null> {
+  if (typeof assertBound !== "function") return null;
   if (!uuid.test(principal?.userId ?? "") || !uuid.test(principal?.tenantId ?? "") ||
       typeof principal?.application !== "string" || !principal.application ||
       !Number.isInteger(maxTtlSeconds) || maxTtlSeconds < 1 || maxTtlSeconds > 900) return null;
@@ -89,15 +99,30 @@ export async function exchangeHostedWorkCredential(
   if (user.error || !user.data?.user || user.data.user.id !== principal.userId ||
       typeof user.data.user.email !== "string" || !user.data.user.email) return null;
 
-  // 2. Issue a one-time sign-in link for that user, then verify it into a
+  // 2. Re-prove CURRENT binding authority immediately before minting. A
+  //    previously issued binding check is not sufficient: revocation must
+  //    prevent every new exchange, not just future resolutions.
+  let currentlyBound = false;
+  try {
+    currentlyBound = await assertBound();
+  } catch {
+    return null;
+  }
+  if (!currentlyBound) return null;
+
+  // 3. Issue a one-time sign-in link for that user, then verify it into a
   //    real user session. The token_hash is consumed immediately and never
   //    returned to the caller or logged.
   const link = await clients.admin.auth.admin.generateLink({
     type: "magiclink", email: user.data.user.email,
   });
-  if (link.error || typeof link.data?.token_hash !== "string" || !link.data.token_hash) return null;
+  const tokenHash = typeof link.data?.token_hash === "string" ? link.data.token_hash
+    : typeof link.data?.user?.token_hash === "string" ? link.data.user.token_hash
+    : typeof link.data?.properties?.token_hash === "string" ? link.data.properties.token_hash
+    : null;
+  if (link.error || !tokenHash) return null;
   const session = await clients.verifier.auth.verifyOtp({
-    token_hash: link.data.token_hash, type: "magiclink",
+    token_hash: tokenHash, type: "magiclink",
   });
   if (session.error || !session.data?.session || !session.data.user ||
       session.data.user.id !== principal.userId ||

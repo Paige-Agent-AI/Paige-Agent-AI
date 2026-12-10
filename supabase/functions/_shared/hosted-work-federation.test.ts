@@ -50,7 +50,7 @@ function clients(overrides: {
 
 Deno.test("bound principal obtains a genuine short-lived user session", async () => {
   const { clients: c, calls } = clients();
-  const result = await exchangeHostedWorkCredential(c, principal, clock);
+  const result = await exchangeHostedWorkCredential(c, principal, async () => true, clock);
   assertEquals(result, { token: "genuine-user-jwt", expiresAt: NOW + 900 });
   assertEquals(calls, [
     `user:${userId}`,
@@ -61,7 +61,7 @@ Deno.test("bound principal obtains a genuine short-lived user session", async ()
 
 Deno.test("email is read from the bound user, never used to select one", async () => {
   const { clients: c, calls } = clients();
-  await exchangeHostedWorkCredential(c, principal, clock);
+  await exchangeHostedWorkCredential(c, principal, async () => true, clock);
   assert(calls[1].includes("bound@example.test"));
   assert(!calls[0].includes("@"));
 });
@@ -77,14 +77,15 @@ Deno.test("absent, foreign or unverified principals fail closed", async () => {
     clients({ session: { data: { session: { access_token: "t", expires_in: 0 }, user: { id: userId } }, error: null } }),
   ];
   for (const fixture of bad) {
-    assertEquals(await exchangeHostedWorkCredential(fixture.clients, principal, clock), null);
+    assertEquals(await exchangeHostedWorkCredential(fixture.clients, principal, async () => true, clock), null);
   }
-  assertEquals(await exchangeHostedWorkCredential(clients().clients, { ...principal, userId: "not-a-uuid" }, clock), null);
+  assertEquals(await exchangeHostedWorkCredential(clients().clients, { ...principal, userId: "not-a-uuid" }, async () => true, clock), null);
 });
 
 Deno.test("delegation TTL is capped and cannot exceed 15 minutes", async () => {
-  assertEquals(await exchangeHostedWorkCredential(clients().clients, principal, clock, 3600), null);
+  assertEquals(await exchangeHostedWorkCredential(clients().clients, principal, async () => true, clock, 3600), null);
   const { clients: c } = clients();
-  assertEquals(await exchangeHostedWorkCredential(c, principal, clock, 300),
+  assertEquals(await exchangeHostedWorkCredential(c, principal, async () => true, clock, 300),
     { token: "genuine-user-jwt", expiresAt: NOW + 300 });
 });
+
